@@ -527,4 +527,24 @@ class CssResolverAdvancedTest {
         val d = doc("<p id='a'>1</p>")
         assertEquals(true, r.computed(d.selectFirst("#a")!!).italic)
     }
+
+    @Test
+    fun `clearCache clears sibling position cache and resets selector budget`() {
+        val r = CssResolver(
+            listOf(CssResolver.Sheet("p:nth-of-type(2) { font-weight: bold; }")),
+            maxSelectorMatchOperations = 6,
+        )
+        val chapter1 = doc("<div><p id='a'>1</p><p id='b'>2</p><p id='c'>3</p></div>")
+        assertEquals(true, r.computed(chapter1.selectFirst("#b")!!).bold)
+        assertTrue(r.cachedSiblingParentCount > 0)
+
+        val extra = doc("<div><p id='x'>1</p><p id='y'>2</p><p id='z'>3</p></div>")
+        assertNull(r.computed(extra.selectFirst("#y")!!).bold)
+
+        r.clearCache()
+        assertEquals(0, r.cachedSiblingParentCount)
+
+        val chapter2 = doc("<div><p id='d'>1</p><p id='e'>2</p></div>")
+        assertEquals(true, r.computed(chapter2.selectFirst("#e")!!).bold)
+    }
 }

@@ -67,7 +67,8 @@ internal fun initialBookRoute(
         else -> BookRoute.Library
     }
 } else {
-    books.firstOrNull { it.fileName != null && it.lastOpenedAtMillis != null }
+    books.filter { it.fileName != null && it.lastOpenedAtMillis != null }
+        .maxByOrNull { it.lastOpenedAtMillis ?: 0L }
         ?.let { BookRoute.Reading(it.id) } ?: BookRoute.Library
 }
 

@@ -407,20 +407,22 @@ object EpubParser {
                     expansionBudget = htmlExpansionBudget,
                 )
                 var mapper = newMapper()
-                var elements = mapper.map(body)
-                if (elements.isEmpty() && originalBody != null) {
-                    val recoveredBody = recoverReadableBody(originalBody, resolver)
-                    if (recoveredBody != null) {
-                        mapper = newMapper()
-                        elements = mapper.map(recoveredBody)
+                var elements: List<ContentElement>
+                try {
+                    elements = mapper.map(body)
+                    if (elements.isEmpty() && originalBody != null) {
+                        val recoveredBody = recoverReadableBody(originalBody, resolver)
+                        if (recoveredBody != null) {
+                            mapper = newMapper()
+                            elements = mapper.map(recoveredBody)
+                        }
                     }
+                    mapper.noteDocuments.forEach { (id, note) ->
+                        exactNoteDocuments.putIfAbsent("$chapterPath#$id", note)
+                    }
+                } finally {
+                    resolver?.clearCache()
                 }
-                mapper.noteDocuments.forEach { (id, note) ->
-                    exactNoteDocuments.putIfAbsent("$chapterPath#$id", note)
-                }
-
-
-                resolver?.clearCache()
                 if (elements.isEmpty()) {
                     if (linear) throw IllegalArgumentException(
                         "EPUB required chapter '$chapterPath' has no readable content",

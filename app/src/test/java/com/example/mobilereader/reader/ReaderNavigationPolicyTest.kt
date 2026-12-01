@@ -12,6 +12,15 @@ import org.junit.Test
 class ReaderNavigationPolicyTest {
 
     @Test
+    fun `partial pagination starts with the chapter containing saved position`() {
+        val starts = listOf(0, 10, 25)
+        assertEquals(10 to 25, ReaderNavigationPolicy.partialChapterRange(starts, 40, 14, true))
+        assertEquals(25 to 40, ReaderNavigationPolicy.partialChapterRange(starts, 40, 39, true))
+        assertNull(ReaderNavigationPolicy.partialChapterRange(starts, 40, 14, false))
+        assertNull(ReaderNavigationPolicy.partialChapterRange(listOf(0), 40, 14, true))
+    }
+
+    @Test
     fun `return page distinguishes successive pages inside the same paragraph`() {
         val pages = listOf(
             BookPage(emptyList(), 0),

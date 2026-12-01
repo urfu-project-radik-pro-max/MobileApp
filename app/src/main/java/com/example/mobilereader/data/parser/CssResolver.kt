@@ -5,7 +5,10 @@ import org.jsoup.nodes.Element
 import java.util.IdentityHashMap
 
 
-class CssResolver(sheets: List<Sheet>) {
+class CssResolver(
+    sheets: List<Sheet>,
+    maxSelectorMatchOperations: Int = MAX_SELECTOR_MATCH_OPERATIONS,
+) {
 
 
     class Sheet(val text: String, val baseDir: String = "")
@@ -124,7 +127,7 @@ class CssResolver(sheets: List<Sheet>) {
     private class Compound(val combinator: Combinator, val simple: Simple)
 
 
-    private class SelectorMatchContext(maxOperations: Int) {
+    private class SelectorMatchContext(private val maxOperations: Int) {
         private data class SiblingPosition(val child: Int, val ofType: Int)
 
         private var remaining = maxOperations
@@ -132,6 +135,12 @@ class CssResolver(sheets: List<Sheet>) {
             IdentityHashMap<Element, IdentityHashMap<Element, SiblingPosition>>()
 
         val exhausted: Boolean get() = remaining <= 0
+        val parentCount: Int get() = positionsByParent.size
+
+        fun reset() {
+            remaining = maxOperations
+            positionsByParent.clear()
+        }
 
         fun consume(cost: Int = 1): Boolean {
             if (cost <= 0) return true
@@ -263,7 +272,7 @@ class CssResolver(sheets: List<Sheet>) {
     private var orderCounter = 0
     private var ruleCount = 0
     private var stylesheetDeclarationCount = 0
-    private val selectorMatchContext = SelectorMatchContext(MAX_SELECTOR_MATCH_OPERATIONS)
+    private val selectorMatchContext = SelectorMatchContext(maxSelectorMatchOperations)
     private val cache = HashMap<Element, Computed>()
 
     init {
@@ -297,7 +306,12 @@ class CssResolver(sheets: List<Sheet>) {
     }
 
 
-    fun clearCache() = cache.clear()
+    internal val cachedSiblingParentCount: Int get() = selectorMatchContext.parentCount
+
+    fun clearCache() {
+        cache.clear()
+        selectorMatchContext.reset()
+    }
 
     fun visualBackground(element: Element, stopExclusive: Element? = null): Int? {
         val layers = ArrayList<Int>(4)

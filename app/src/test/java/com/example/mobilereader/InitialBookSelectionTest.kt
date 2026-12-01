@@ -35,6 +35,16 @@ class InitialBookSelectionTest {
     }
 
     @Test
+    fun coldStartSelectsMostRecentlyOpenedActiveBook() {
+        val activeOlder = older.copy(fileName = "older.epub", lastOpenedAtMillis = 300L)
+        val activeNewer = newer.copy(fileName = "newer.epub", lastOpenedAtMillis = 400L)
+        assertEquals(
+            BookRoute.Reading("newer"),
+            initialBookRoute(false, null, null, listOf(activeOlder, activeNewer)),
+        )
+    }
+
+    @Test
     fun recreationKeepsSavedBook() {
         assertEquals(BookRoute.Reading("older"), initialBookRoute(true, "older", "reading", listOf(older, newer)))
     }

@@ -5,7 +5,22 @@ import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.data.model.NoteDocument
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
+
+private val HTML_VOID_ELEMENTS = setOf(
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+)
+
+private fun hasNonEmptyHtmlVoidElement(document: Document): Boolean {
+    for (element in document.allElements) {
+        if (element.normalName() !in HTML_VOID_ELEMENTS) continue
+        if (element.children().isNotEmpty()) return true
+        if (element.childNodes().any { it is TextNode && !it.isBlank }) return true
+    }
+    return false
+}
 
 
 internal fun looksLikeFont(bytes: ByteArray): Boolean {
@@ -29,7 +44,8 @@ internal fun parseChapterDocument(bytes: ByteArray): Document? {
 
     val xmlReadingRoot = xmlDoc?.selectFirst("body, book")
     if (xmlReadingRoot != null &&
-        (xmlReadingRoot.text().isNotBlank() || xmlReadingRoot.children().isNotEmpty())
+        (xmlReadingRoot.text().isNotBlank() || xmlReadingRoot.children().isNotEmpty()) &&
+        !hasNonEmptyHtmlVoidElement(xmlDoc)
     ) {
         return xmlDoc
     }

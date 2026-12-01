@@ -76,7 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import com.example.mobilereader.R
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.data.model.ReadingStatus
@@ -285,6 +285,8 @@ private fun LibraryBookCard(
         }
     )
     var menuExpanded by remember { mutableStateOf(false) }
+    var coverLoaded by remember(cover) { mutableStateOf(false) }
+    var coverFailed by remember(cover) { mutableStateOf(false) }
     Box {
         Column(
             modifier = Modifier
@@ -308,14 +310,17 @@ private fun LibraryBookCard(
                     previewCover != null -> Image(
                         painterResource(previewCover), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                     )
-                    cover != null -> SubcomposeAsyncImage(
-                        model = cover,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        loading = { NeutralCover() },
-                        error = { NeutralCover() },
-                    )
+                    cover != null && !coverFailed -> {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            onSuccess = { coverLoaded = true },
+                            onError = { coverFailed = true },
+                        )
+                        if (!coverLoaded) NeutralCover()
+                    }
                     else -> NeutralCover()
                 }
             }

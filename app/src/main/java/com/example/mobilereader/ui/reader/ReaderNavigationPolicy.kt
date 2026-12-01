@@ -6,6 +6,19 @@ import kotlin.math.roundToInt
 
 internal object ReaderNavigationPolicy {
 
+    fun partialChapterRange(
+        chapterStarts: List<Int>,
+        itemCount: Int,
+        savedItemIndex: Int,
+        startChaptersOnNewPage: Boolean,
+    ): Pair<Int, Int>? {
+        if (!startChaptersOnNewPage || chapterStarts.isEmpty() || itemCount <= 0) return null
+        val chapter = chapterStarts.indexOfLast { it <= savedItemIndex }.coerceAtLeast(0)
+        val from = chapterStarts[chapter]
+        val to = chapterStarts.getOrNull(chapter + 1) ?: itemCount
+        return (from to to).takeUnless { from == 0 && to == itemCount }
+    }
+
     fun preservePositionOnSettle(firstSettle: Boolean, settledPage: Int, initialPage: Int): Boolean =
         firstSettle && settledPage == initialPage
 

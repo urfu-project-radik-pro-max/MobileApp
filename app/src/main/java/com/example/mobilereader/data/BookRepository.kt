@@ -61,9 +61,8 @@ class BookRepository internal constructor(
     private val pendingDeletions = File(filesDirectory, "pending-book-deletions")
     private val json = bookRepositoryJson
     private val writingLock = Mutex()
-    private val initialBooks = readStoredBooks()
     private var storageReady = false
-    private val mutableBooks = MutableStateFlow(initialBooks.orEmpty())
+    private val mutableBooks = MutableStateFlow<List<Book>>(emptyList())
     val books: StateFlow<List<Book>> = mutableBooks
 
     fun bookById(bookId: String): Book? = mutableBooks.value.firstOrNull { it.id == bookId }
@@ -414,9 +413,9 @@ class BookRepository internal constructor(
     }.getOrNull()
 
     private fun prepareStorage() {
-        if (initialBooks == null) throw IOException("Cannot read the library index")
+        val storedBooks = readStoredBooks() ?: throw IOException("Cannot read the library index")
+        mutableBooks.value = storedBooks
         if (pendingIndex.isFile) pendingIndex.delete()
-        val storedBooks = mutableBooks.value
         // The index is the commit point. Recover files only if their book still exists.
         val booksByDirectory = storedBooks.associateBy { deletionDirectoryName(it.id) }
         for (pending in pendingDeletions.listFiles().orEmpty()) {

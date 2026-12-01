@@ -136,6 +136,7 @@ class BookRepositoryLibraryTest {
         assertEquals(progress, repository.books.value.single().progress)
 
         val restarted = repository()
+        restarted.initialize()
         assertEquals(BookRoute.Reading(imported.id), initialBookRoute(false, null, null, restarted.books.value))
         val restored = requireNotNull(restarted.bookById(imported.id))
         assertEquals(progress, restored.progress)

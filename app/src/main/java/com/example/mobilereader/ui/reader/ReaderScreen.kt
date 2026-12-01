@@ -117,6 +117,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -200,6 +201,7 @@ import com.example.mobilereader.ui.reader.selection.rememberReaderHighlights
 import com.example.mobilereader.ui.reader.selection.rememberTextFragment
 import com.example.mobilereader.ui.theme.isDark
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -965,10 +967,6 @@ private fun ReaderContent(
         val currentChapter = ready.chapterAt(displayedIndex.intValue)
 
         val pageInfo = ReaderNavigationPolicy.completePagePosition(pagePosition.value, fullPages)
-        val livePage = livePagePosition.value.takeIf { pageInfo != null }
-        val fraction = pageInfo?.let { (page, total) ->
-            if (total <= 1) 1f else (livePage ?: page.toFloat()) / (total - 1)
-        } ?: (seekFraction ?: 0f)
 
 
         val chapterStartPages = remember(fullPages, ready) {
@@ -988,16 +986,6 @@ private fun ReaderContent(
                 val lastPage = (pageInfo.second - 1).coerceAtLeast(1)
                 chapterStartPages.map { startPage -> startPage.toFloat() / lastPage }
             }
-        }
-
-        val chapterFraction = if (pagesReady) {
-            val page = livePage ?: pageInfo.first.toFloat()
-            val startPage = chapterStartPages[currentChapter]
-            val endPage = chapterStartPages.getOrNull(currentChapter + 1)?.minus(1)
-                ?: (pageInfo.second - 1)
-            if (endPage <= startPage) 1f else (page - startPage) / (endPage - startPage)
-        } else {
-            0f
         }
 
         fun commitProgressSeek(changed: Boolean, seek: () -> Unit): Boolean {
@@ -1027,8 +1015,9 @@ private fun ReaderContent(
             currentChapter = currentChapter,
             chapterLabel = ready.chapterTitles.getOrNull(currentChapter)
                 ?: stringResource(R.string.reader_chapter_n, currentChapter + 1),
-            chapterFraction = chapterFraction.coerceIn(0f, 1f),
-            bookFraction = fraction.coerceIn(0f, 1f),
+            livePagePosition = livePagePosition,
+            pageInfo = pageInfo,
+            pendingSeekFraction = seekFraction,
             bookSegments = bookSegments,
             onSeekChapter = { f ->
                 if (pagesReady) {
@@ -1040,7 +1029,7 @@ private fun ReaderContent(
                         firstIndex = startPage,
                         lastIndexInclusive = endPage,
                     )
-                    val currentPage = (livePage ?: pageInfo.first.toFloat()).roundToInt()
+                    val currentPage = (livePagePosition.value ?: pageInfo.first.toFloat()).roundToInt()
                     commitProgressSeek(targetPage != currentPage) {
                         seekFraction = targetPage.toFloat() /
                             (pageInfo.second - 1).coerceAtLeast(1)
@@ -1067,7 +1056,7 @@ private fun ReaderContent(
                         firstIndex = 0,
                         lastIndexInclusive = info.second - 1,
                     )
-                    val currentPage = (livePage ?: info.first.toFloat()).roundToInt()
+                    val currentPage = (livePagePosition.value ?: info.first.toFloat()).roundToInt()
                     commitProgressSeek(targetPage != currentPage) {
                         seekFraction = targetPage.toFloat() /
                             (info.second - 1).coerceAtLeast(1)
@@ -1677,19 +1666,15 @@ private fun PagedReader(
         LaunchedEffect(spec.key, ready) {
 
 
-            val quick: (suspend () -> List<BookPage>)? =
-                if (settings.startChaptersOnNewPage && viewModel.pagination.value != null) {
-                    val chapter = ready.chapterAt(viewModel.currentFlatIndex)
-                    val from = ready.chapterStarts[chapter]
-                    val to = ready.chapterStarts.getOrNull(chapter + 1) ?: ready.items.size
-                    if (from == 0 && to == ready.items.size) {
-                        null
-                    } else {
-                        { paginateBook(ready.items, measurer, spec, from, to) }
-                    }
-                } else {
-                    null
-                }
+            val quickRange = ReaderNavigationPolicy.partialChapterRange(
+                ready.chapterStarts,
+                ready.items.size,
+                viewModel.currentFlatIndex,
+                settings.startChaptersOnNewPage,
+            )
+            val quick: (suspend () -> List<BookPage>)? = quickRange?.let { (from, to) ->
+                { paginateBook(ready.items, measurer, spec, from, to) }
+            }
             viewModel.ensurePagination(spec.key, settings, ready.items, quick) {
                 paginateBook(ready.items, measurer, spec)
             }
@@ -1769,6 +1754,17 @@ private fun PagedReader(
                     (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                         .coerceIn(0f, (realPageCount - 1).coerceAtLeast(0).toFloat())
                 }.collect { livePagePosition.value = it }
+            }
+            LaunchedEffect(pagerState, current.partial) {
+                if (current.partial) {
+                    snapshotFlow { pagerState.currentPage }
+                        .drop(1)
+                        .collect { page ->
+                            pages.getOrNull(page)?.let {
+                                viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
+                            }
+                        }
+                }
             }
             LaunchedEffect(pagerState) {
                 var firstSettle = true
@@ -2773,8 +2769,9 @@ private fun ReaderBottomBar(
     progressValuesReady: Boolean,
     currentChapter: Int,
     chapterLabel: String,
-    chapterFraction: Float,
-    bookFraction: Float,
+    livePagePosition: androidx.compose.runtime.State<Float?>,
+    pageInfo: Pair<Int, Int>?,
+    pendingSeekFraction: Float?,
     bookSegments: List<Float>,
 
     onSeekChapter: (Float) -> Boolean,
@@ -2794,8 +2791,6 @@ private fun ReaderBottomBar(
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-
-
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
 
 
@@ -2815,13 +2810,19 @@ private fun ReaderBottomBar(
     val panelMotion = remember(scope) { ReaderPanelMotion(scope) }
     val panelHeight = panelMotion.height
     val panelOpen = panelMotion.isOpen
+    val showPanelContent by remember(panelMotion) {
+        derivedStateOf { panelMotion.isOpen || panelMotion.height.value > 0.5f }
+    }
+    val showReturnAffordance by remember(panelMotion, density) {
+        derivedStateOf { !panelMotion.isOpen && panelMotion.height.value <= with(density) { 12.dp.toPx() } }
+    }
     var selectedSettingsCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
 
     fun settlePanel(targetPx: Float) = panelMotion.animateTo(targetPx)
 
 
     BackHandler(enabled = allowBackDismiss && visible &&
-        (panelOpen || panelHeight.value > 0.5f)
+        showPanelContent
     ) {
         settlePanel(0f)
     }
@@ -2895,8 +2896,7 @@ private fun ReaderBottomBar(
             ReaderReturnAffordance(
 
 
-                visible = showReturnButton && !panelOpen &&
-                    panelHeight.value <= with(density) { 12.dp.toPx() },
+                visible = showReturnButton && showReturnAffordance,
                 colors = colors,
                 onClick = onReturn,
                 label = returnLabel,
@@ -2915,7 +2915,9 @@ private fun ReaderBottomBar(
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { size -> barChromePx = size.height - panelHeight.value },
+                    .onSizeChanged { size ->
+                        if (panelHeight.value <= 0.5f) barChromePx = size.height.toFloat()
+                    },
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
 
@@ -2943,9 +2945,14 @@ private fun ReaderBottomBar(
                     }
 
 
-                    val panelDp = with(density) { panelHeight.value.toDp() }
-                    if (panelDp > 0.dp) {
-                        Box(Modifier.height(panelDp)) {
+                    if (showPanelContent) {
+                        Box(Modifier.clipToBounds().layout { measurable, constraints ->
+                            val height = panelHeight.value.roundToInt().coerceIn(0, constraints.maxHeight)
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = height, maxHeight = height),
+                            )
+                            layout(placeable.width, height) { placeable.placeRelative(0, 0) }
+                        }) {
                             ReaderSettingsControls(
                                     selectedCategoryIndex = selectedSettingsCategoryIndex,
                                     onCategorySelected = { selectedSettingsCategoryIndex = it },
@@ -3021,43 +3028,80 @@ private fun ReaderBottomBar(
                     Spacer(Modifier.height(10.dp))
 
 
-                    val chapterSpan = if (chapterStartPages != null && totalPages != null) {
-                        val startPage = chapterStartPages.getOrNull(currentChapter) ?: 0
-                        val endPage = chapterStartPages.getOrNull(currentChapter + 1)?.minus(1)
-                            ?: (totalPages - 1)
-                        (endPage - startPage).coerceAtLeast(0)
-                    } else {
-                        null
-                    }
-                    ProgressRow(
-                        label = stringResource(R.string.reader_track_chapter).uppercase(),
-                        fraction = chapterFraction,
-                        onSeek = onSeekChapter,
+                    ReaderProgressRows(
+                        chapterStartPages = chapterStartPages,
+                        totalPages = totalPages,
+                        progressValuesReady = progressValuesReady,
+                        currentChapter = currentChapter,
+                        livePagePosition = livePagePosition,
+                        pageInfo = pageInfo,
+                        pendingSeekFraction = pendingSeekFraction,
+                        bookSegments = bookSegments,
+                        onSeekChapter = onSeekChapter,
+                        onSeekBook = onSeekBook,
                         colors = colors,
-                        pagesLeftOf = chapterSpan?.let { span ->
-                            { f -> ((1f - f) * span).roundToInt() }
-                        },
-                        showValue = progressValuesReady,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    ProgressRow(
-                        label = stringResource(R.string.reader_track_book).uppercase(),
-                        labelWidth = 48.dp,
-                        valueWidth = 60.dp,
-                        fraction = bookFraction,
-                        onSeek = onSeekBook,
-                        colors = colors,
-                        segments = bookSegments,
-                        pagesLeftOf = totalPages?.let { total ->
-                            { f -> ((1f - f) * (total - 1).coerceAtLeast(0)).roundToInt() }
-                        },
-                        showValue = progressValuesReady,
                     )
                     Spacer(Modifier.height(4.dp))
                 }
             }
         }
     }
+}
+
+
+@Composable
+private fun ReaderProgressRows(
+    chapterStartPages: List<Int>?,
+    totalPages: Int?,
+    progressValuesReady: Boolean,
+    currentChapter: Int,
+    livePagePosition: androidx.compose.runtime.State<Float?>,
+    pageInfo: Pair<Int, Int>?,
+    pendingSeekFraction: Float?,
+    bookSegments: List<Float>,
+    onSeekChapter: (Float) -> Boolean,
+    onSeekBook: (Float) -> Boolean,
+    colors: ReaderColors,
+) {
+    val livePage = livePagePosition.value.takeIf { pageInfo != null }
+    val bookFraction = pageInfo?.let { (page, total) ->
+        if (total <= 1) 1f else (livePage ?: page.toFloat()) / (total - 1)
+    } ?: (pendingSeekFraction ?: 0f)
+    val chapterFraction = if (progressValuesReady && pageInfo != null && chapterStartPages != null) {
+        val page = livePage ?: pageInfo.first.toFloat()
+        val start = chapterStartPages.getOrElse(currentChapter) { 0 }
+        val end = chapterStartPages.getOrNull(currentChapter + 1)?.minus(1) ?: pageInfo.second - 1
+        if (end <= start) 1f else (page - start) / (end - start)
+    } else 0f
+    val chapterSpan = if (chapterStartPages != null && totalPages != null) {
+        val startPage = chapterStartPages.getOrNull(currentChapter) ?: 0
+        val endPage = chapterStartPages.getOrNull(currentChapter + 1)?.minus(1) ?: totalPages - 1
+        (endPage - startPage).coerceAtLeast(0)
+    } else null
+    ProgressRow(
+        label = stringResource(R.string.reader_track_chapter).uppercase(),
+        fraction = chapterFraction.coerceIn(0f, 1f),
+        onSeek = onSeekChapter,
+        colors = colors,
+        pagesLeftOf = chapterSpan?.let { span ->
+            { f -> ((1f - f) * span).roundToInt() }
+        },
+        showValue = progressValuesReady,
+    )
+    Spacer(Modifier.height(6.dp))
+    ProgressRow(
+        label = stringResource(R.string.reader_track_book).uppercase(),
+        labelWidth = 48.dp,
+        valueWidth = 60.dp,
+        fraction = bookFraction.coerceIn(0f, 1f),
+        onSeek = onSeekBook,
+        colors = colors,
+        segments = bookSegments,
+        pagesLeftOf = totalPages?.let { total ->
+            { f -> ((1f - f) * (total - 1).coerceAtLeast(0)).roundToInt() }
+        },
+        showValue = progressValuesReady,
+    )
 }
 
 
