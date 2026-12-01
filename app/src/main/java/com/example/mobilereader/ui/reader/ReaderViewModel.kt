@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.mobilereader.MobileReaderApp
 import com.example.mobilereader.data.AppSettings
 import com.example.mobilereader.data.BookRepository
+import com.example.mobilereader.data.BookSourceMissing
 import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.SettingsRepository
 import com.example.mobilereader.data.TranslationSettings
@@ -78,6 +79,7 @@ class ReaderNavigationEntry(
 sealed interface ReaderState {
     data object Loading : ReaderState
     data object Error : ReaderState
+    data object Missing : ReaderState
 
     class Ready(
         val book: Book,
@@ -129,7 +131,6 @@ class ReaderViewModel(
     private val repository: BookRepository,
     private val settingsRepository: SettingsRepository,
     private val bookId: String,
-    private val paginationCacheDir: File,
     private val translationGateway: ContextualTranslationGateway,
 ) : ViewModel() {
 
@@ -229,7 +230,7 @@ class ReaderViewModel(
         paginationJob = viewModelScope.launch(Dispatchers.Default) {
 
 
-            val cacheFile = PaginationCache.fileFor(paginationCacheDir, bookId)
+            val cacheFile = repository.paginationFileFor(bookId)
             val cached = PaginationCache.load(cacheFile, key, items)
             if (!cached.isNullOrEmpty()) {
                 withContext(Dispatchers.Main.immediate) {
@@ -251,7 +252,7 @@ class ReaderViewModel(
                 _pagination.value = PaginationHolder(key, pages, settings)
                 paginationKeyInFlight = null
             }
-            PaginationCache.save(cacheFile, key, items, pages)
+            repository.writeActivePagination(bookId) { PaginationCache.save(it, key, items, pages) }
         }
     }
 
@@ -259,6 +260,7 @@ class ReaderViewModel(
     private val _searchResults = MutableStateFlow<SearchResults?>(null)
     val searchResults = _searchResults.asStateFlow()
     private var searchJob: Job? = null
+    private var saveProgressJob: Job? = null
 
 
     fun search(rawQuery: String) {
@@ -276,53 +278,35 @@ class ReaderViewModel(
         }
     }
 
-    private var loadedBook: Book? = null
-    private var loadedContent: BookContent? = null
-
-    fun load() {
-        viewModelScope.launch {
-            _state.value = ReaderState.Loading
-            val book = repository.bookById(bookId)
-            if (book == null) {
-                _state.value = ReaderState.Error
-                return@launch
-            }
-            clearNavigationHistory()
-            runCatching { repository.loadContent(book) }
-                .onSuccess { content ->
-                    loadedBook = book
-                    loadedContent = content
-                    rebuildReady(book.progress)
-
-
-                    repository.noteOpened(bookId) { settingsRepository.settings.first() }
-                }
-                .onFailure { _state.value = ReaderState.Error }
+    suspend fun load() {
+        _state.value = ReaderState.Loading
+        clearNavigationHistory()
+        try {
+            saveProgressJob?.join()
+            val (book, content) = repository.openBook(bookId, settingsRepository.settings.first())
+            val next = withContext(Dispatchers.Default) { buildReady(book, content) }
+            val restored = (next as? ReaderState.Ready)?.resolvePosition(book.progress.textPosition)
+            currentFlatIndex = restored?.itemIndex ?: 0
+            currentCharOffset = restored?.charOffset ?: 0
+            _state.value = next
+        } catch (problem: CancellationException) {
+            throw problem
+        } catch (_: BookSourceMissing) {
+            _state.value = ReaderState.Missing
+        } catch (_: Exception) {
+            _state.value = ReaderState.Error
         }
     }
 
-
-    private suspend fun rebuildReady(restoredProgress: ReadingProgress? = null) {
-        val book = loadedBook ?: return
-        val content = loadedContent ?: return
-        withContext(Dispatchers.Main.immediate) {
-
-            searchJob?.cancel()
-            _searchResults.value = null
-
-
-            clearNavigationHistory()
-        }
-        val next = withContext(Dispatchers.Default) { buildReady(book, content) }
-        withContext(Dispatchers.Main.immediate) {
-            if (restoredProgress != null) {
-                val restored = (next as? ReaderState.Ready)
-                    ?.resolvePosition(restoredProgress.textPosition)
-                currentFlatIndex = restored?.itemIndex ?: 0
-                currentCharOffset = restored?.charOffset ?: 0
-            }
-            _state.value = next
-        }
+    fun closeReader() {
+        paginationJob?.cancel()
+        paginationKeyInFlight = null
+        _pagination.value = null
+        searchJob?.cancel()
+        _searchResults.value = null
+        clearContextualTranslation()
+        clearNavigationHistory()
+        _state.value = ReaderState.Loading
     }
 
     private fun buildReady(
@@ -336,7 +320,7 @@ class ReaderViewModel(
         val items = mutableListOf<ReaderItem>()
 
 
-        repository.coverFileFor(book)?.let { cover: File ->
+        repository.readerCoverFileFor(book)?.let { cover: File ->
             items += ReaderItem(0, ContentElement.Image(cover.absolutePath))
         }
 
@@ -595,7 +579,11 @@ class ReaderViewModel(
             totalPages = pageCounts.second,
             textPosition = position,
         )
-        viewModelScope.launch { repository.saveProgress(bookId, progress) }
+        val previousSave = saveProgressJob
+        saveProgressJob = viewModelScope.launch {
+            previousSave?.join()
+            repository.saveProgress(bookId, progress)
+        }
     }
 
 
@@ -717,7 +705,6 @@ class ReaderViewModel(
 
 
     init {
-        load()
         viewModelScope.launch {
             settingsRepository.appSettings.map { it.autoHideReturnButton }.distinctUntilChanged()
                 .collect { enabled ->
@@ -736,7 +723,6 @@ class ReaderViewModel(
                     repository = app.bookRepository,
                     settingsRepository = app.settingsRepository,
                     bookId = bookId,
-                    paginationCacheDir = File(app.filesDir, "pagination"),
                     translationGateway = ContextualTranslationGateway(
                         allowUnencryptedConnection = app.applicationInfo.flags and
                             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,

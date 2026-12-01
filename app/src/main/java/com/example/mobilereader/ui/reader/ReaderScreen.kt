@@ -212,12 +212,15 @@ import kotlin.time.Duration.Companion.milliseconds
 fun ReaderScreen(
     bookId: String,
     onBack: () -> Unit,
+    onMissing: () -> Unit,
 ) {
     val viewModel: ReaderViewModel =
         viewModel(key = "reader-$bookId", factory = ReaderViewModel.factory(bookId))
     val state by viewModel.state.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    LaunchedEffect(viewModel) { viewModel.load() }
+    DisposableEffect(viewModel) { onDispose { viewModel.closeReader() } }
 
 
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
@@ -225,6 +228,7 @@ fun ReaderScreen(
     SystemBarsEffect(readerTheme, chromeVisible)
 
     when (val current = state) {
+        ReaderState.Missing -> LaunchedEffect(bookId) { onMissing() }
         ReaderState.Loading -> Box(
             modifier = Modifier
                 .fillMaxSize()

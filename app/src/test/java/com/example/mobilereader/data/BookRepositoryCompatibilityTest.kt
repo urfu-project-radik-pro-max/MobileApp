@@ -1,5 +1,10 @@
 package com.example.mobilereader.data
 
+import com.example.mobilereader.data.model.Book
+import com.example.mobilereader.data.model.BookFormat
+import com.example.mobilereader.data.model.BookRecord
+import com.example.mobilereader.data.model.toRecord
+import com.example.mobilereader.data.model.withUserData
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +12,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class BookRepositoryCompatibilityTest {
+    @Test
+    fun sourceUriSurvivesBothBookAndBookRecordSerialization() {
+        val book = Book(
+            id = "source", title = "Source", format = BookFormat.EPUB, addedAtMillis = 1L,
+            sourceUri = "content://provider/document/book%3Aepub",
+        )
+        val storedBook = decodeStoredBooks(bookRepositoryJson.encodeToString(listOf(book))).single()
+        val record = bookRepositoryJson.decodeFromString<BookRecord>(bookRepositoryJson.encodeToString(book.toRecord()))
+        assertEquals(book.sourceUri, storedBook.sourceUri)
+        assertEquals(book.sourceUri, record.withUserData(null, null).sourceUri)
+    }
+
     @Test
     fun legacyReadingModeDoesNotPreventLoadingBookOrOtherReaderSettings() {
         val storedBooks = """

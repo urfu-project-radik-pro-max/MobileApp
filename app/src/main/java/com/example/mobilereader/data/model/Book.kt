@@ -92,6 +92,7 @@ data class Book(
 
 
     val fileName: String? = null,
+    val sourceUri: String? = null,
 
     val coverFileName: String? = null,
     val addedAtMillis: Long,

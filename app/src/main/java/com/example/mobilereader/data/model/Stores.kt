@@ -11,6 +11,7 @@ data class BookRecord(
     val format: BookFormat,
 
     val fileName: String? = null,
+    val sourceUri: String? = null,
 
     val coverFileName: String? = null,
     val addedAtMillis: Long,
@@ -109,6 +110,7 @@ fun BookRecord.withUserData(
     author = author,
     format = format,
     fileName = fileName,
+    sourceUri = sourceUri,
     coverFileName = coverFileName,
     addedAtMillis = addedAtMillis,
     contentHash = contentHash,
@@ -140,6 +142,7 @@ fun Book.toRecord(): BookRecord = BookRecord(
     author = author,
     format = format,
     fileName = fileName,
+    sourceUri = sourceUri,
     coverFileName = coverFileName,
     addedAtMillis = addedAtMillis,
     contentHash = contentHash,

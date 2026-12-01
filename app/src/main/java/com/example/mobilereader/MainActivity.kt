@@ -2,9 +2,12 @@ package com.example.mobilereader
 
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,22 +16,28 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.mobilereader.data.AppSettings
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.ui.library.LibraryScreen
 import com.example.mobilereader.ui.reader.ReaderScreen
 import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.isDark
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 enum class VolumeKeyPhase {
@@ -38,6 +47,7 @@ enum class VolumeKeyPhase {
 }
 
 internal sealed interface BookRoute {
+    data object Starting : BookRoute
     data object Library : BookRoute
     data object Picking : BookRoute
     data object Importing : BookRoute
@@ -57,7 +67,7 @@ internal fun initialBookRoute(
         else -> BookRoute.Library
     }
 } else {
-    books.maxByOrNull { it.lastOpenedAtMillis ?: it.addedAtMillis }
+    books.firstOrNull { it.fileName != null && it.lastOpenedAtMillis != null }
         ?.let { BookRoute.Reading(it.id) } ?: BookRoute.Library
 }
 
@@ -72,9 +82,12 @@ class MainActivity : ComponentActivity() {
     private var volumeUpPressState: VolumePressState? = null
     private var volumeDownPressState: VolumePressState? = null
     private val readerApplication by lazy { application as MobileReaderApp }
-    private var bookRoute by mutableStateOf<BookRoute>(BookRoute.Library)
+    private val bookRepository get() = readerApplication.bookRepository
+    private var bookRoute by mutableStateOf<BookRoute>(BookRoute.Starting)
     private var restoredPickerPending = false
     private var openingProblem by mutableStateOf<String?>(null)
+    private var deletingBookId by mutableStateOf<String?>(null)
+    private var deletionJob: Job? = null
     private val openBookPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { selectedUri ->
             restoredPickerPending = false
@@ -88,16 +101,33 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        bookRoute = initialBookRoute(
-            hasSavedState = savedInstanceState != null,
-            savedBookId = savedInstanceState?.getString("selectedBookId"),
-            savedRoute = savedInstanceState?.getString("bookRoute"),
-            books = readerApplication.bookRepository.books.value,
-        )
-        restoredPickerPending = bookRoute == BookRoute.Picking
+        enableEdgeToEdge()
+        openingProblem = savedInstanceState?.getString("libraryProblem")
+        lifecycleScope.launch {
+            val savedRoute = savedInstanceState?.getString("bookRoute")
+            try {
+                bookRepository.initialize()
+                if (bookRoute == BookRoute.Starting) {
+                    bookRoute = initialBookRoute(
+                        hasSavedState = savedInstanceState != null && savedRoute != "starting",
+                        savedBookId = savedInstanceState?.getString("selectedBookId"),
+                        savedRoute = savedRoute,
+                        books = bookRepository.books.value,
+                    )
+                    restoredPickerPending = bookRoute == BookRoute.Picking
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) clearStalePicker()
+                }
+            } catch (problem: CancellationException) {
+                throw problem
+            } catch (problem: Exception) {
+                showLibraryCheckError(problem)
+                bookRoute = BookRoute.Library
+            }
+        }
         setContent {
             val appSettings by readerApplication.settingsRepository.appSettings
                 .collectAsStateWithLifecycle(initialValue = AppSettings())
+            val libraryState = rememberSaveableStateHolder()
             MobileReaderTheme(
                 appSettings.theme,
                 appSettings.dynamicColor
@@ -111,42 +141,52 @@ class MainActivity : ComponentActivity() {
                     window.navigationBarColor = colorScheme.background.toArgb()
                 }
                 when (val route = bookRoute) {
-                    is BookRoute.Reading -> ReaderScreen(
-                        bookId = route.bookId,
-                        onBack = { bookRoute = BookRoute.Library },
-                    )
-                    BookRoute.Picking, BookRoute.Importing -> BookLoadingScreen()
-                    BookRoute.Library -> LibraryScreen(
-                        theme = appSettings.theme,
-                        loadingBook = false,
-                        openingProblem = openingProblem,
-                        onOpenBook = {
-                            if (bookRoute == BookRoute.Library) {
-                                openingProblem = null
-                                bookRoute = BookRoute.Picking
-                                runCatching {
-                                    openBookPicker.launch(
-                                        arrayOf(
-                                            "application/epub+zip",
-                                            "application/octet-stream",
-                                            "application/zip"
-                                        )
-                                    )
-                                }.onFailure { problem ->
-                                    openingProblem = problem.message ?: "Cannot open file picker"
-                                    bookRoute = BookRoute.Library
+                    is BookRoute.Reading -> {
+                        val returnToLibrary = { bookRoute = BookRoute.Library }
+                        BackHandler(onBack = returnToLibrary)
+                        ReaderScreen(
+                            bookId = route.bookId,
+                            onBack = returnToLibrary,
+                            onMissing = {
+                                openingProblem = getString(R.string.library_book_missing)
+                                returnToLibrary()
+                            },
+                        )
+                    }
+                    BookRoute.Starting, BookRoute.Picking, BookRoute.Importing -> BookLoadingScreen()
+                    BookRoute.Library -> libraryState.SaveableStateProvider("library") {
+                        LaunchedEffect(Unit) {
+                            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                try {
+                                    bookRepository.refreshSources()
+                                } catch (problem: CancellationException) {
+                                    throw problem
+                                } catch (problem: Exception) {
+                                    showLibraryCheckError(problem)
                                 }
                             }
-                        },
-                    )
+                        }
+                        val books by bookRepository.books.collectAsStateWithLifecycle()
+                        LibraryScreen(
+                            books = books,
+                            openingProblem = openingProblem,
+                            deletingBookId = deletingBookId,
+                            coverFileFor = bookRepository::coverFileFor,
+                            onAddBook = ::pickBook,
+                            onOpenBook = ::openStoredBook,
+                            onDeleteBook = ::deleteBook,
+                        )
+                    }
                 }
             }
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("libraryProblem", openingProblem)
         outState.putString("selectedBookId", (bookRoute as? BookRoute.Reading)?.bookId)
         outState.putString("bookRoute", when (bookRoute) {
+            BookRoute.Starting -> "starting"
             BookRoute.Library -> "library"
             BookRoute.Picking -> "picking"
             BookRoute.Importing -> "importing"
@@ -157,6 +197,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        clearStalePicker()
+    }
+
+    private fun clearStalePicker() {
         if (restoredPickerPending) {
             window.decorView.post {
                 if (restoredPickerPending && bookRoute == BookRoute.Picking) {
@@ -226,15 +270,67 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
+    private fun pickBook() {
+        if (bookRoute != BookRoute.Library) return
+        openingProblem = null
+        bookRoute = BookRoute.Picking
+        try {
+            openBookPicker.launch(arrayOf("application/epub+zip", "application/octet-stream", "application/zip"))
+        } catch (problem: Exception) {
+            Log.w("MobileReader", "Could not open the document picker", problem)
+            openingProblem = getString(R.string.library_picker_error)
+            bookRoute = BookRoute.Library
+        }
+    }
+
+    private fun showLibraryCheckError(problem: Exception) {
+        Log.w("MobileReader", "Could not check the library", problem)
+        if (openingProblem == null) openingProblem = getString(R.string.library_check_error)
+    }
+
+    private fun openStoredBook(bookId: String) {
+        if (deletingBookId == bookId) return
+        if (bookRepository.bookById(bookId) == null) {
+            openingProblem = getString(R.string.library_book_missing)
+            bookRoute = BookRoute.Library
+            return
+        }
+        openingProblem = null
+        bookRoute = BookRoute.Reading(bookId)
+    }
+
+    private fun deleteBook(bookId: String) {
+        if (deletingBookId != null) return
+        deletingBookId = bookId
+        openingProblem = null
+        deletionJob = lifecycleScope.launch {
+            try {
+                bookRepository.deleteBook(bookId)
+            } catch (problem: CancellationException) {
+                throw problem
+            } catch (problem: Exception) {
+                Log.w("MobileReader", "Could not finish deleting book", problem)
+                openingProblem = getString(R.string.library_delete_error)
+            } finally {
+                deletingBookId = null
+            }
+        }
+    }
+
     private fun importSelectedBook(selectedUri: Uri) {
         openingProblem = null
         lifecycleScope.launch {
-            runCatching { readerApplication.bookRepository.importEpub(selectedUri) }
-                .onSuccess { importedBook -> bookRoute = BookRoute.Reading(importedBook.id) }
-                .onFailure { problem ->
-                    openingProblem = problem.message ?: "Cannot read this EPUB"
-                    bookRoute = BookRoute.Library
-                }
+            try {
+                deletionJob?.join()
+                val importedBook = bookRepository.importEpub(selectedUri)
+                openStoredBook(importedBook.id)
+            } catch (problem: CancellationException) {
+                throw problem
+            } catch (problem: Exception) {
+                Log.w("MobileReader", "Could not import EPUB", problem)
+                openingProblem = getString(R.string.library_import_error)
+                bookRoute = BookRoute.Library
+            }
         }
     }
 }

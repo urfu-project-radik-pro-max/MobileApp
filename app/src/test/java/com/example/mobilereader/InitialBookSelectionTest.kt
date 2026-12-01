@@ -17,13 +17,21 @@ class InitialBookSelectionTest {
         id = "newer",
         title = "Newer",
         format = BookFormat.EPUB,
+        fileName = "newer.epub",
         addedAtMillis = 200L,
         lastOpenedAtMillis = 400L,
     )
 
     @Test
     fun coldStartOpensLastBook() {
-        assertEquals(BookRoute.Reading("newer"), initialBookRoute(false, null, null, listOf(older, newer)))
+        val addedLater = older.copy(id = "newly-imported", addedAtMillis = 500L, lastOpenedAtMillis = null)
+        assertEquals(BookRoute.Reading("newer"), initialBookRoute(false, null, null, listOf(older, newer, addedLater)))
+    }
+
+    @Test
+    fun coldStartWithOnlyAnUnopenedBookReturnsToLibrary() {
+        val unopened = newer.copy(fileName = null, lastOpenedAtMillis = null)
+        assertEquals(BookRoute.Library, initialBookRoute(false, null, null, listOf(unopened)))
     }
 
     @Test
