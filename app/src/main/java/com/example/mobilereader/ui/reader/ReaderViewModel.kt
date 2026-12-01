@@ -549,10 +549,6 @@ class ReaderViewModel(
         mutableTranslationState.value = ContextualTranslationState.Idle
     }
 
-    suspend fun setDefaultTranslator(component: String) {
-        settingsRepository.updateApp { it.copy(defaultTranslator = component) }
-    }
-
     fun saveProgress(firstVisibleIndex: Int, charOffset: Int = 0) {
         val ready = _state.value as? ReaderState.Ready ?: return
         val position = ready.savedPosition(firstVisibleIndex, charOffset) ?: return

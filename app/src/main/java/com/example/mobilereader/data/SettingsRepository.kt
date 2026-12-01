@@ -14,7 +14,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import kotlinx.serialization.KSerializer
@@ -61,14 +60,6 @@ enum class AppTheme { WHITE, OLED }
 
 
 @kotlinx.serialization.Serializable
-enum class StartupDestination { LIBRARY, LAST_BOOK }
-
-
-@kotlinx.serialization.Serializable
-enum class LibraryViewMode { GRID, LIST }
-
-
-@kotlinx.serialization.Serializable
 data class ReaderSettings(
     val fontSizeSp: Float = 18f,
     val lineHeight: Float = 1.5f,
@@ -80,12 +71,6 @@ data class ReaderSettings(
 
     val showPageCount: Boolean = true,
     val showChapterPagesLeft: Boolean = false,
-
-
-
-    val invertImages: Boolean = false,
-
-
 
     val pageTurnAnimationEnabled: Boolean = true,
     val edgeTapPagingEnabled: Boolean = true,
@@ -100,16 +85,11 @@ data class ReaderSettings(
 data class AppSettings(
     val theme: AppTheme = AppTheme.WHITE,
     val dynamicColor: Boolean = false,
-    val startupDestination: StartupDestination = StartupDestination.LIBRARY,
     val keepScreenOn: Boolean = true,
     val volumeKeyPaging: Boolean = true,
     val centerHeadings: Boolean = false,
     val autoHideReturnButton: Boolean = true,
-
-    val defaultTranslator: String? = null,
-
     val autoInvertImages: Boolean = true,
-    val viewMode: LibraryViewMode = LibraryViewMode.GRID,
 )
 
 data class TranslationSettings(
@@ -163,21 +143,15 @@ class SettingsRepository(private val context: Context) {
         val chapterNewPage = booleanPreferencesKey("chapter_new_page")
         val showPageCount = booleanPreferencesKey("show_page_count")
         val chapterPagesLeft = booleanPreferencesKey("chapter_pages_left")
-        val invertImages = booleanPreferencesKey("invert_images")
         val pageTurnAnimationEnabled = booleanPreferencesKey("page_turn_animation_enabled")
-
 
         val appTheme = stringPreferencesKey("app_theme_v2")
         val dynamicColor = booleanPreferencesKey("dynamic_color")
-        val startupDestination = stringPreferencesKey("startup_destination")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val volumeKeyPaging = booleanPreferencesKey("volume_key_paging")
         val centerHeadings = booleanPreferencesKey("center_headings")
         val autoHideReturnButton = booleanPreferencesKey("auto_hide_return_button")
-        val defaultTranslator = stringPreferencesKey("default_translator")
         val autoInvertImages = booleanPreferencesKey("auto_invert_images")
-        val libraryViewMode = stringPreferencesKey("library_view_mode")
-        val deviceId = stringPreferencesKey("device_id")
         val translationContextPageCount = intPreferencesKey("translation_context_page_count")
         val translationInstruction = stringPreferencesKey("translation_instruction")
         val translationServerAddress = stringPreferencesKey("translation_server_address")
@@ -192,17 +166,6 @@ class SettingsRepository(private val context: Context) {
                 throw error
             }
         }
-
-    suspend fun deviceId(): String {
-        safeData.first()[Keys.deviceId]?.let { return it }
-        val minted = java.util.UUID.randomUUID().toString()
-        var result = minted
-        context.settingsDataStore.edit { prefs ->
-
-            result = prefs[Keys.deviceId] ?: minted.also { prefs[Keys.deviceId] = it }
-        }
-        return result
-    }
 
     val settings: Flow<ReaderSettings> =
         safeData.map { it.readReaderSettings() }
@@ -233,15 +196,6 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    val libraryViewMode: Flow<LibraryViewMode> =
-        safeData.map { prefs ->
-            enumOrDefault(prefs[Keys.libraryViewMode], LibraryViewMode.GRID)
-        }
-
-    suspend fun setLibraryViewMode(mode: LibraryViewMode) {
-        updateApp { it.copy(viewMode = mode) }
-    }
-
     suspend fun update(transform: (ReaderSettings) -> ReaderSettings) {
         context.settingsDataStore.edit { prefs ->
             val updated = transform(prefs.readReaderSettings())
@@ -252,7 +206,6 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.chapterNewPage] = updated.startChaptersOnNewPage
             prefs[Keys.showPageCount] = updated.showPageCount
             prefs[Keys.chapterPagesLeft] = updated.showChapterPagesLeft
-            prefs[Keys.invertImages] = updated.invertImages
             prefs[Keys.pageTurnAnimationEnabled] = updated.pageTurnAnimationEnabled
             ReaderGestureSettingsStore.write(prefs, updated)
         }
@@ -265,15 +218,11 @@ class SettingsRepository(private val context: Context) {
             saved = updated
             prefs[Keys.appTheme] = updated.theme.name
             prefs[Keys.dynamicColor] = updated.dynamicColor
-            prefs[Keys.startupDestination] = updated.startupDestination.name
             prefs[Keys.keepScreenOn] = updated.keepScreenOn
             prefs[Keys.volumeKeyPaging] = updated.volumeKeyPaging
             prefs[Keys.centerHeadings] = updated.centerHeadings
             prefs[Keys.autoHideReturnButton] = updated.autoHideReturnButton
-            updated.defaultTranslator?.let { prefs[Keys.defaultTranslator] = it }
-                ?: prefs.remove(Keys.defaultTranslator)
             prefs[Keys.autoInvertImages] = updated.autoInvertImages
-            prefs[Keys.libraryViewMode] = updated.viewMode.name
         }
         saved?.let { rememberBootAppearance(context, it.theme, it.dynamicColor) }
     }
@@ -288,7 +237,6 @@ class SettingsRepository(private val context: Context) {
             startChaptersOnNewPage = this[Keys.chapterNewPage] ?: defaults.startChaptersOnNewPage,
             showPageCount = this[Keys.showPageCount] ?: defaults.showPageCount,
             showChapterPagesLeft = this[Keys.chapterPagesLeft] ?: defaults.showChapterPagesLeft,
-            invertImages = this[Keys.invertImages] ?: defaults.invertImages,
             pageTurnAnimationEnabled = this[Keys.pageTurnAnimationEnabled]
                 ?: defaults.pageTurnAnimationEnabled,
             edgeTapPagingEnabled = ReaderGestureSettingsStore.readEdgeTapPagingEnabled(this),
@@ -301,17 +249,11 @@ class SettingsRepository(private val context: Context) {
         return AppSettings(
             theme = enumOrDefault(this[Keys.appTheme], defaults.theme),
             dynamicColor = this[Keys.dynamicColor] ?: defaults.dynamicColor,
-            startupDestination = enumOrDefault(
-                this[Keys.startupDestination],
-                defaults.startupDestination,
-            ),
             keepScreenOn = this[Keys.keepScreenOn] ?: defaults.keepScreenOn,
             volumeKeyPaging = this[Keys.volumeKeyPaging] ?: defaults.volumeKeyPaging,
             centerHeadings = this[Keys.centerHeadings] ?: defaults.centerHeadings,
             autoHideReturnButton = this[Keys.autoHideReturnButton] ?: defaults.autoHideReturnButton,
-            defaultTranslator = this[Keys.defaultTranslator],
             autoInvertImages = this[Keys.autoInvertImages] ?: defaults.autoInvertImages,
-            viewMode = enumOrDefault(this[Keys.libraryViewMode], defaults.viewMode),
         )
     }
 

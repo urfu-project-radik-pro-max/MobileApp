@@ -1362,12 +1362,8 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String? = null,
     enabled: Boolean = true,
-
-
-    fromBook: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
-    val lockedNote = stringResource(R.string.reader_set_by_book)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1384,12 +1380,11 @@ private fun SettingToggleRow(
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            val caption = if (fromBook) lockedNote else subtitle
-            if (caption != null) {
+            if (subtitle != null) {
                 Text(
-                    caption,
+                    subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (fromBook) colors.accent else colors.secondaryText,
+                    color = colors.secondaryText,
                 )
             }
         }

@@ -124,19 +124,6 @@ fun colorSchemeFor(theme: AppTheme): ColorScheme = when (theme) {
 }
 
 
-val AppTheme.displayNameRes: Int
-    get() = when (this) {
-        AppTheme.WHITE -> com.example.mobilereader.R.string.theme_light
-        AppTheme.OLED -> com.example.mobilereader.R.string.theme_midnight
-    }
-
-val AppTheme.descriptionRes: Int
-    get() = when (this) {
-        AppTheme.WHITE -> com.example.mobilereader.R.string.theme_light_note
-        AppTheme.OLED -> com.example.mobilereader.R.string.theme_midnight_note
-    }
-
-
 val AppTheme.swatch: Pair<Color, Color>
     get() = when (this) {
         AppTheme.WHITE -> FixedWhiteColors.background to FixedWhiteColors.primary
