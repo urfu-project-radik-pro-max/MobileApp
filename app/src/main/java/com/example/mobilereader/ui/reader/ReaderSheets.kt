@@ -998,9 +998,18 @@ private fun ReaderSettingsCategoryContent(
                     PanelDivider(colors)
                     SettingToggleRow(
                         icon = Icons.Rounded.Tag,
+                        title = stringResource(R.string.reader_show_page_count),
+                        colors = colors,
+                        checked = settings.showPageCount,
+                        onCheckedChange = { onUpdate { s -> s.copy(showPageCount = it) } },
+                    )
+                    PanelDivider(colors)
+                    SettingToggleRow(
+                        icon = Icons.Rounded.Tag,
                         title = stringResource(R.string.reader_show_chapter_pages),
                         colors = colors,
                         checked = settings.showChapterPagesLeft,
+                        enabled = settings.showPageCount,
                         onCheckedChange = { onUpdate { s -> s.copy(showChapterPagesLeft = it) } },
                     )
                     PanelDivider(colors)

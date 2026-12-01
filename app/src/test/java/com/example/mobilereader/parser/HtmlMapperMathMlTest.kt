@@ -206,4 +206,18 @@ class HtmlMapperMathMlTest {
         assertEquals("before after", paragraph.text.text)
     }
 
+    @Test
+    fun `mspace emits space for positive fractional widths and skips zero or negative widths`() {
+        val paragraph = onlyParagraph(
+            "<math>" +
+                "<mi>a</mi><mspace width='0.5em'/><mi>b</mi>" +
+                "<mspace width='0.167em'/><mi>c</mi>" +
+                "<mspace width='0em'/><mi>d</mi>" +
+                "<mspace width='-0.2em'/><mi>e</mi>" +
+                "</math>",
+        )
+
+        assertEquals("a b cde", paragraph.text.text)
+    }
+
 }

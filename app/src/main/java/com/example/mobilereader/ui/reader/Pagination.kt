@@ -48,7 +48,7 @@ class BookPage(
 )
 
 
-const val LAYOUT_ENGINE_VERSION = 16
+const val LAYOUT_ENGINE_VERSION = 17
 
 class PaginationSpec(
     val contentWidthPx: Int,
@@ -309,6 +309,8 @@ suspend fun paginateBook(
                             closePage()
                             continue
                         }
+                        val tableCharStart = element.rowCharStart(startRow)
+                        val tableCharEnd = element.rowCharStart(endRow)
                         addPart(
                             PagePart(
                                 itemIndex = index,
@@ -316,13 +318,13 @@ suspend fun paginateBook(
                                 rowStart = startRow,
                                 rowEnd = endRow,
                                 tableLayout = tableLayout,
-                                charStart = startRow,
-                                charEnd = endRow,
+                                charStart = tableCharStart,
+                                charEnd = tableCharEnd,
                                 allowsVerticalScroll = partHeightPx > spec.contentHeightPx,
                             ),
                             partHeightPx,
                             index,
-                            startRow,
+                            tableCharStart,
                         )
                         startRow = endRow
                         if (startRow < element.rows.size) closePage()

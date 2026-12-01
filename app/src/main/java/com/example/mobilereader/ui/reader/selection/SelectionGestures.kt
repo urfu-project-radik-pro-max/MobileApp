@@ -19,6 +19,7 @@ suspend fun PointerInputScope.bookSelectionGestures(
     controller: SelectionController,
     haptics: HapticFeedback,
 ) {
+    val handleRadius = SelectionHitRules.HANDLE_RADIUS.toPx()
     val grabRadius = SelectionHitRules.HANDLE_GRAB_RADIUS.toPx()
     val startGap = SelectionHitRules.START_MAX_GAP.toPx()
 
@@ -29,8 +30,8 @@ suspend fun PointerInputScope.bookSelectionGestures(
 
         val grabbed = if (hadSelection) {
             SelectionHitRules.grabbedHandle(
-                start = controller.handleCenter(SelectionEdge.START, grabRadius),
-                end = controller.handleCenter(SelectionEdge.END, grabRadius),
+                start = controller.handleCenter(SelectionEdge.START, handleRadius),
+                end = controller.handleCenter(SelectionEdge.END, handleRadius),
                 point = down.position,
                 radiusPx = grabRadius,
             )

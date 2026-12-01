@@ -5,6 +5,8 @@ import com.example.mobilereader.ui.reader.selection.BookAnchor
 import com.example.mobilereader.ui.reader.selection.BookSelection
 import com.example.mobilereader.ui.reader.selection.CharSpan
 import com.example.mobilereader.ui.reader.selection.SelectionEdge
+import com.example.mobilereader.ui.reader.selection.TextFragment
+import com.example.mobilereader.ui.reader.selection.pickCaretFragment
 import com.example.mobilereader.ui.reader.selection.range
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,5 +122,15 @@ class SelectionModelTest {
         assertEquals(anchor(9, 11), selection.end)
         assertFalse(selection.isEmpty)
         assertTrue(selection.isSingleElement)
+    }
+
+    @Test
+    fun `boundary caret picks the fragment containing selected characters`() {
+        val first = TextFragment(itemIndex = 2, charStart = 0, length = 50, bidi = null, epoch = 1)
+        val second = TextFragment(itemIndex = 2, charStart = 50, length = 50, bidi = null, epoch = 2)
+        val candidates = listOf(first, second)
+
+        assertEquals(first, pickCaretFragment(candidates, anchor(2, 50), SelectionEdge.END))
+        assertEquals(second, pickCaretFragment(candidates, anchor(2, 50), SelectionEdge.START))
     }
 }

@@ -1,6 +1,7 @@
 package com.example.mobilereader.ui.translation
 
 import android.content.ActivityNotFoundException
+import android.os.TransactionTooLargeException
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +65,22 @@ fun rememberTranslationAction(
                 choosing = true
                 pickerRevision++
                 Toast.makeText(context, R.string.translator_launch_failed, Toast.LENGTH_LONG).show()
+            } catch (_: TransactionTooLargeException) {
+                choosing = true
+                pickerRevision++
+                Toast.makeText(context, R.string.translator_launch_failed, Toast.LENGTH_LONG).show()
+            } catch (error: RuntimeException) {
+                if (error.cause is TransactionTooLargeException) {
+                    choosing = true
+                    pickerRevision++
+                    Toast.makeText(
+                        context,
+                        R.string.translator_launch_failed,
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    throw error
+                }
             } catch (_: IOException) {
                 choosing = true
                 Toast.makeText(context, R.string.translator_save_failed, Toast.LENGTH_LONG).show()

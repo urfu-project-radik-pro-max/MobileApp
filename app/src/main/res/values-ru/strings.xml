@@ -104,6 +104,7 @@
     <string name="theme_midnight_note">Чёрный фон и мятные акценты</string>
     <string name="settings_keep_screen_on">Не выключать экран</string>
     <string name="reader_chapter_new_page">Начинать главы с новой страницы</string>
+    <string name="reader_show_page_count">Показывать счётчик страниц</string>
     <string name="reader_show_chapter_pages">Считать страницы внутри главы</string>
     <string name="reader_chapter_pages_left">Страниц до конца главы: %1$d</string>
     <string name="reader_chapter_last_page">Последняя страница главы</string>

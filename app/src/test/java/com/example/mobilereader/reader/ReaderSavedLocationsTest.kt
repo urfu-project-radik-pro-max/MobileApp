@@ -131,6 +131,34 @@ class ReaderSavedLocationsTest {
         assertNull(current.quoteRange(legacyQuote))
     }
 
+    @Test
+    fun `cover item before first chapter saves and resolves position and bookmark`() {
+        val coverElement = com.example.mobilereader.data.model.ContentElement.Image("/tmp/reader-cover", altText = "Cover")
+        val bodyElement = com.example.mobilereader.data.model.ContentElement.Paragraph(
+            androidx.compose.ui.text.AnnotatedString("Chapter body."),
+        )
+        val state = ReaderState.Ready(
+            book = Book("book", "Covered", format = BookFormat.EPUB, addedAtMillis = 1),
+            items = listOf(
+                com.example.mobilereader.ui.reader.ReaderItem(0, coverElement),
+                com.example.mobilereader.ui.reader.ReaderItem(0, bodyElement),
+            ),
+            chapterStarts = listOf(1),
+            chapterTitles = listOf("Chapter 1"),
+            chapterDepths = listOf(0),
+            notes = emptyMap(),
+        )
+        val position = state.savedPosition(0, 0)
+        val storedPosition = Json.decodeFromString<com.example.mobilereader.data.model.BookTextPosition>(
+            Json.encodeToString(requireNotNull(position)),
+        )
+        val bookmark = Bookmark("cover-bm", 0, 0, "", 1, textPosition = storedPosition)
+
+        assertEquals(0, state.resolvePosition(storedPosition)?.itemIndex)
+        assertEquals(0, state.resolvePosition(storedPosition)?.charOffset)
+        assertEquals(0, state.bookmarkAnchor(bookmark)?.itemIndex)
+    }
+
     private fun ready(content: BookContent): ReaderState.Ready {
         val chapter = content.chapters.single()
         return ReaderState.Ready(

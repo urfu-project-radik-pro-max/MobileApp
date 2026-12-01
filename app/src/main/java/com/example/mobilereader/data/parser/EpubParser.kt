@@ -102,10 +102,13 @@ object EpubParser {
             val packageDirectory = packagePath.substringBeforeLast('/', "")
             val packageDocument = parseXml(epubArchive, packagePath, budget, limits)
 
-            val title = packageDocument.selectFirst("metadata > dc|title")?.text()?.trim()
+            val metadata = packageDocument.firstDescendantByLocalName("metadata")
+            val metadataChildren = metadata?.children().orEmpty()
+            val title = metadata?.directChildrenByLocalName("title")?.firstOrNull()?.text()?.trim()
 
 
-            val refinements = packageDocument.select("metadata > meta[refines][property]")
+            val refinements = metadata?.directChildrenByLocalName("meta").orEmpty()
+                .filter { it.hasAttr("refines") && it.hasAttr("property") }
             fun refined(id: String, property: String): String? {
                 if (id.isEmpty()) return null
                 return refinements.firstOrNull {
@@ -116,28 +119,28 @@ object EpubParser {
 
             val authors = mutableListOf<String>()
             val translators = mutableListOf<String>()
-            for (creator in packageDocument.select("metadata > dc|creator")) {
+            for (creator in metadataChildren.filter { it.localName() == "creator" }) {
                 val name = creator.text().trim().takeIf { it.isNotEmpty() } ?: continue
                 val role =
-                    creator.attr("opf:role").ifEmpty { refined(creator.id(), "role").orEmpty() }
+                    creator.attrByLocalName("role").ifEmpty { refined(creator.id(), "role").orEmpty() }
                 when {
                     role.isEmpty() || role.equals("aut", ignoreCase = true) -> authors += name
                     role.equals("trl", ignoreCase = true) -> translators += name
                     else -> Unit
                 }
             }
-            for (contributor in packageDocument.select("metadata > dc|contributor")) {
+            for (contributor in metadataChildren.filter { it.localName() == "contributor" }) {
                 val name = contributor.text().trim().takeIf { it.isNotEmpty() } ?: continue
-                val role = contributor.attr("opf:role")
+                val role = contributor.attrByLocalName("role")
                     .ifEmpty { refined(contributor.id(), "role").orEmpty() }
                 if (role.equals("trl", ignoreCase = true)) translators += name
             }
 
             var isbn: String? = null
-            for (identifier in packageDocument.select("metadata > dc|identifier")) {
+            for (identifier in metadataChildren.filter { it.localName() == "identifier" }) {
                 val text = identifier.text().trim().takeIf { it.isNotEmpty() } ?: continue
                 isbn = when {
-                    identifier.attr("opf:scheme").equals("ISBN", ignoreCase = true) -> text
+                    identifier.attrByLocalName("scheme").equals("ISBN", ignoreCase = true) -> text
                     text.startsWith("urn:isbn:", ignoreCase = true) ->
                         text.substringAfterLast(':').trim()
 
@@ -149,16 +152,17 @@ object EpubParser {
 
             var series: String? = null
             var seriesNumber: Float? = null
-            packageDocument.selectFirst("metadata > meta[name=calibre:series]")
+            val metaNodes = metadataChildren.filter { it.localName() == "meta" }
+            metaNodes.firstOrNull { it.attr("name") == "calibre:series" }
                 ?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { name ->
                     series = name
-                    seriesNumber =
-                        packageDocument.selectFirst("metadata > meta[name=calibre:series_index]")
-                            ?.attr("content")?.trim()?.toFloatOrNull()
+                    seriesNumber = metaNodes
+                        .firstOrNull { it.attr("name") == "calibre:series_index" }
+                        ?.attr("content")?.trim()?.toFloatOrNull()
                 }
             if (series == null) {
-                for (meta in packageDocument.select("metadata > meta[property=belongs-to-collection]")) {
+                for (meta in metaNodes.filter { it.attr("property") == "belongs-to-collection" }) {
                     val type = refined(meta.id(), "collection-type")
                     if (type != null && !type.equals("series", ignoreCase = true)) continue
                     val name = meta.text().trim().takeIf { it.isNotEmpty() } ?: continue
@@ -169,9 +173,16 @@ object EpubParser {
             }
 
             val items = manifestItems(packageDocument)
-            val coverHref = findCoverHref(packageDocument, items)
-            val coverBytes = coverHref
-                ?.let { zipEntry(epubArchive, resolvePath(packageDirectory, it)) }
+            val coverPath = findCoverPath(
+                epubArchive,
+                packageDocument,
+                items,
+                packageDirectory,
+                budget,
+                limits,
+            )
+            val coverBytes = coverPath
+                ?.let { zipEntry(epubArchive, it) }
                 ?.let { budget.readOptional(it, limits.maxCoverBytes, "EPUB cover") }
 
             return BookMetadata(
@@ -179,20 +190,20 @@ object EpubParser {
                 author = authors.firstOrNull(),
                 coverBytes = coverBytes,
                 authors = authors,
-                genres = packageDocument.select("metadata > dc|subject")
+                genres = metadataChildren.filter { it.localName() == "subject" }
                     .map { it.text().trim() }.filter { it.isNotEmpty() },
                 series = series,
                 seriesNumber = seriesNumber,
-                publisher = packageDocument.selectFirst("metadata > dc|publisher")?.text()
+                publisher = metadataChildren.firstOrNull { it.localName() == "publisher" }?.text()
                     ?.trim()?.takeIf { it.isNotEmpty() },
-                year = packageDocument.selectFirst("metadata > dc|date")?.text()
+                year = metadataChildren.firstOrNull { it.localName() == "date" }?.text()
                     ?.let { Regex("""\d{4}""").find(it)?.value },
                 isbn = isbn,
                 translators = translators,
 
-                description = packageDocument.selectFirst("metadata > dc|description")?.text()
+                description = metadataChildren.firstOrNull { it.localName() == "description" }?.text()
                     ?.let { Jsoup.parse(it).text().trim() }?.takeIf { it.isNotEmpty() },
-                language = packageDocument.selectFirst("metadata > dc|language")?.text()
+                language = metadataChildren.firstOrNull { it.localName() == "language" }?.text()
                     ?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
@@ -228,10 +239,11 @@ object EpubParser {
                 chapterTitles(epubArchive, packageDocument, items, packageDirectory, budget, limits)
             val titlesByPath = toc.byPath
             val pageProgression = EpubPageProgressionParser.parsePageProgression(packageDocument)
+            val metadata = packageDocument.firstDescendantByLocalName("metadata")
             val metadataLanguage = LanguageTag.normalize(
-                packageDocument.selectFirst("metadata > dc|language")?.text(),
+                metadata?.directChildrenByLocalName("language")?.firstOrNull()?.text(),
             )
-            val fb2EpubConversion = packageDocument.select("metadata > meta[name]").any {
+            val fb2EpubConversion = metadata?.directChildrenByLocalName("meta").orEmpty().any {
                 it.attr("name").equals("FB2EPUB.version", ignoreCase = true)
             }
 
@@ -268,6 +280,7 @@ object EpubParser {
                 .map { resolvePath(packageDirectory, it.item.href) }
                 .toSet()
             val processedLinkedPaths = mutableSetOf<String>()
+            var firstEmptyLinearChapter: String? = null
             for (spineItem in spine) {
                 val item = spineItem.item
                 val chapterPath = resolvePath(packageDirectory, item.href)
@@ -424,9 +437,9 @@ object EpubParser {
                     resolver?.clearCache()
                 }
                 if (elements.isEmpty()) {
-                    if (linear) throw IllegalArgumentException(
-                        "EPUB required chapter '$chapterPath' has no readable content",
-                    )
+                    if (linear && firstEmptyLinearChapter == null) {
+                        firstEmptyLinearChapter = chapterPath
+                    }
                     continue
                 }
                 linkTargets += mapper.linkTargets
@@ -478,9 +491,12 @@ object EpubParser {
                 }
                 val orderedPoints = points.entries.sortedBy { it.key }
                 val boundaries = buildList {
-                    if (orderedPoints.firstOrNull()?.key != 0) add(0 to null)
-                    orderedPoints.forEach { add(it.key to it.value) }
-                    if (isEmpty()) add(0 to tocEntries.firstOrNull())
+                    if (orderedPoints.isEmpty()) {
+                        add(0 to tocEntries.firstOrNull())
+                    } else {
+                        if (orderedPoints.first().key != 0) add(0 to null)
+                        orderedPoints.forEach { add(it.key to it.value) }
+                    }
                 }
 
                 val added = mutableListOf<AddedSegment>()
@@ -535,6 +551,12 @@ object EpubParser {
                         first.chapterIndex to first.elementBase,
                     )
                 }
+            }
+
+            if (chapters.isEmpty() && firstEmptyLinearChapter != null) {
+                throw IllegalArgumentException(
+                    "EPUB required chapter '$firstEmptyLinearChapter' has no readable content",
+                )
             }
 
 
@@ -749,7 +771,9 @@ object EpubParser {
             return null
         }
 
-        val refs = packageDocument.select("spine > itemref")
+        val refs = packageDocument.firstDescendantByLocalName("spine")
+            ?.directChildrenByLocalName("itemref")
+            .orEmpty()
         if (refs.isNotEmpty()) {
             val resolved = refs.mapNotNull { ref ->
                 val idref = ref.attr("idref")
@@ -824,7 +848,7 @@ object EpubParser {
                         entry,
                         limits.maxStylesheetBytes,
                         "EPUB stylesheet $path",
-                    )?.decodeToString()
+                    )?.decodeToString()?.removePrefix("\uFEFF")
                 }.also { cssCache[path] = it }
             }
             if (text == null) {
@@ -909,27 +933,8 @@ object EpubParser {
     }
 
 
-    private fun screenMediaApplies(media: String): Boolean {
-        return media.split(',').any { branch ->
-            var query = branch.trim().lowercase()
-            if (query.isEmpty()) return@any true
-            var negated = false
-            if (query.startsWith("only ")) query = query.removePrefix("only ").trimStart()
-            if (query.startsWith("not ")) {
-                negated = true
-                query = query.removePrefix("not ").trimStart()
-            }
-            val type = query.split(Regex("""\s+and\b"""), limit = 2).first().trim()
-                .takeUnless { it.startsWith("(") }
-                ?.substringBefore(' ')
-                .orEmpty()
-            val applies = when (type) {
-                "", "all", "screen" -> true
-                else -> false
-            }
-            if (negated) !applies else applies
-        }
-    }
+    private fun screenMediaApplies(media: String): Boolean =
+        CssResolver.screenMediaApplies(media)
 
 
     private fun topLevelCssImports(css: String): List<Pair<String, String>> {
@@ -982,7 +987,7 @@ object EpubParser {
             "EPUB encryption metadata",
         ) ?: return emptySet()
         val doc = runCatching {
-            Jsoup.parse(bytes.inputStream(), "UTF-8", "", Parser.xmlParser())
+            Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser())
         }.getOrNull() ?: return emptySet()
 
         fun Element.localName() = tagName().substringAfter(':')
@@ -1090,8 +1095,8 @@ object EpubParser {
                 limits.maxPackageXmlBytes,
                 "EPUB container metadata",
             )
-            val doc = Jsoup.parse(bytes.inputStream(), "UTF-8", "", Parser.xmlParser())
-            doc.selectFirst("rootfile")?.attr("full-path")
+            val doc = Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser())
+            doc.firstDescendantByLocalName("rootfile")?.attr("full-path")
                 ?.takeIf { it.isNotEmpty() && isSafeArchivePath(it) }
                 ?.let { return it }
         }
@@ -1113,7 +1118,7 @@ object EpubParser {
         val entry =
             zipEntry(epubArchive, path) ?: throw IllegalArgumentException("Missing $path in EPUB")
         val bytes = budget.readRequired(entry, limits.maxPackageXmlBytes, "EPUB package $path")
-        return Jsoup.parse(bytes.inputStream(), "UTF-8", "", Parser.xmlParser())
+        return Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser())
     }
 
     private fun parseOptionalXml(
@@ -1126,33 +1131,78 @@ object EpubParser {
         val entry = zipEntry(epubArchive, path) ?: return null
         val bytes = budget.readOptional(entry, maxBytes, label) ?: return null
         return runCatching {
-            Jsoup.parse(bytes.inputStream(), "UTF-8", "", Parser.xmlParser())
+            Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser())
         }.getOrNull()
     }
 
     private fun manifestItems(packageDocument: Document): List<ManifestItem> =
-        packageDocument.select("manifest > item").map {
-            ManifestItem(
-                id = it.attr("id"),
-                href = it.attr("href"),
-                mediaType = it.attr("media-type"),
-                properties = it.attr("properties"),
-                fallback = it.attr("fallback"),
-            )
-        }
+        packageDocument.firstDescendantByLocalName("manifest")
+            ?.directChildrenByLocalName("item")
+            .orEmpty()
+            .map {
+                ManifestItem(
+                    id = it.attr("id"),
+                    href = it.attr("href"),
+                    mediaType = it.attr("media-type"),
+                    properties = it.attr("properties"),
+                    fallback = it.attr("fallback"),
+                )
+            }
 
-    private fun findCoverHref(packageDocument: Document, items: List<ManifestItem>): String? {
+    private fun findCoverPath(
+        epubArchive: ZipFile,
+        packageDocument: Document,
+        items: List<ManifestItem>,
+        packageDirectory: String,
+        budget: ArchiveResourceBudget,
+        limits: ReaderResourceLimits,
+    ): String? {
+        items.firstOrNull {
+            it.hasProperty("cover-image") && it.mediaType.startsWith("image/", ignoreCase = true)
+        }?.let { return resolvePath(packageDirectory, it.href) }
 
-        items.firstOrNull { it.hasProperty("cover-image") }?.let { return it.href }
-
-        val coverId = packageDocument.selectFirst("metadata > meta[name=cover]")?.attr("content")
+        val coverId = packageDocument.firstDescendantByLocalName("metadata")
+            ?.directChildrenByLocalName("meta")
+            ?.firstOrNull { it.attr("name").equals("cover", ignoreCase = true) }
+            ?.attr("content")
+            ?.trim()
         if (!coverId.isNullOrEmpty()) {
-            items.firstOrNull { it.id == coverId }?.let { return it.href }
+            val coverItem = items.firstOrNull { it.id == coverId }
+                ?: items.firstOrNull { it.href == coverId }
+            if (coverItem != null) {
+                val resolved = resolvePath(packageDirectory, coverItem.href)
+                if (coverItem.mediaType.startsWith("image/", ignoreCase = true)) {
+                    return resolved
+                }
+                if (coverItem.mediaType.contains("html", ignoreCase = true)) {
+                    val coverEntry = zipEntry(epubArchive, resolved)
+                    val coverDoc = coverEntry?.let {
+                        runCatching {
+                            parseChapterDocument(epubArchive, it, budget, limits, required = false)
+                        }.getOrNull()
+                    }
+                    if (coverDoc != null) {
+                        val coverDir = resolved.substringBeforeLast('/', "")
+                        for (element in coverDoc.select("img[src], image[xlink:href], image[href]")) {
+                            val ref = if (element.normalName() == "img") {
+                                element.attr("src")
+                            } else {
+                                element.attr("xlink:href").ifEmpty { element.attr("href") }
+                            }.trim()
+                            if (ref.isEmpty() || ref.startsWith("data:", ignoreCase = true)) continue
+                            val target = resolvePath(coverDir, ref)
+                            if (zipEntry(epubArchive, target) != null) return target
+                        }
+                    }
+                }
+            }
         }
 
         return items.firstOrNull {
-            it.mediaType.startsWith("image/") && it.id.contains("cover", ignoreCase = true)
-        }?.href
+            it.mediaType.startsWith("image/", ignoreCase = true) &&
+                (it.id.contains("cover", ignoreCase = true) ||
+                    it.href.contains("cover", ignoreCase = true))
+        }?.let { resolvePath(packageDirectory, it.href) }
     }
 
 
@@ -1242,7 +1292,7 @@ object EpubParser {
         }
 
         if (ordered.isEmpty()) {
-            val declaredNcx = packageDocument.selectFirst("spine")?.attr("toc")
+            val declaredNcx = packageDocument.firstDescendantByLocalName("spine")?.attr("toc")
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { id -> items.firstOrNull { it.id == id } }
             val ncxItem = declaredNcx
@@ -1259,16 +1309,23 @@ object EpubParser {
                     ) ?: return@let
                     val doc = Jsoup.parse(
                         bytes.inputStream(),
-                        "UTF-8",
+                        null,
                         "",
                         Parser.xmlParser(),
                     )
-                    doc.select("navPoint").forEach { navPoint ->
-                        val text = navPoint.selectFirst("navLabel > text")?.text()?.trim()
-                        val src = navPoint.selectFirst("content")?.attr("src")
+                    doc.descendantsByLocalName("navpoint").forEach { navPoint ->
+                        val text = navPoint.directChildrenByLocalName("navlabel")
+                            .firstOrNull()
+                            ?.directChildrenByLocalName("text")
+                            ?.firstOrNull()
+                            ?.text()
+                            ?.trim()
+                        val src = navPoint.directChildrenByLocalName("content")
+                            .firstOrNull()
+                            ?.attr("src")
                         val path = src?.substringBefore('#')
                         if (!text.isNullOrEmpty() && !path.isNullOrEmpty()) {
-                            val depth = navPoint.parents().count { it.tagName() == "navPoint" }
+                            val depth = navPoint.parents().count { it.localName() == "navpoint" }
                             val target = resolvePath(ncxDir, path)
                             val rawFragment = src.substringAfter('#', "")
                             val fragment = rawFragment
@@ -1292,6 +1349,20 @@ object EpubParser {
 
 
     private fun Element.localName(): String = normalName().substringAfterLast(':')
+
+    private fun Element.firstDescendantByLocalName(name: String): Element? =
+        getAllElements().firstOrNull { it !== this && it.localName() == name }
+
+    private fun Element.descendantsByLocalName(name: String): List<Element> =
+        getAllElements().filter { it !== this && it.localName() == name }
+
+    private fun Element.directChildrenByLocalName(name: String): List<Element> =
+        children().filter { it.localName() == name }
+
+    private fun Element.attrByLocalName(name: String): String =
+        attributes().firstOrNull {
+            it.key.substringAfterLast(':').equals(name, ignoreCase = true)
+        }?.value.orEmpty()
 
 
     internal fun writeInlineSvg(

@@ -547,4 +547,149 @@ class CssResolverAdvancedTest {
         val chapter2 = doc("<div><p id='d'>1</p><p id='e'>2</p></div>")
         assertEquals(true, r.computed(chapter2.selectFirst("#e")!!).bold)
     }
+
+    @Test
+    fun `root pseudo class provides custom properties to descendants`() {
+        val r = resolver(
+            """
+            :root { --accent-size: 1.75em; }
+            p { font-size: var(--accent-size); }
+            """.trimIndent(),
+        )
+        val d = doc("<html><body><p id='p'>Hello</p></body></html>")
+        assertEquals(1.75f, r.computed(d.selectFirst("#p")!!).fontSizeEm, 0.001f)
+    }
+
+    @Test
+    fun `media queries reject dark scheme and wide min-width while keeping not monochrome`() {
+        val r = resolver(
+            """
+            @media (prefers-color-scheme: dark) { p { font-weight: bold; } }
+            @media (min-width: 1200px) { p { display: none; } }
+            @media not all and (monochrome) { p { font-style: italic; } }
+            """.trimIndent(),
+        )
+        val d = doc("<p id='p'>Hello</p>")
+        val computed = r.computed(d.selectFirst("#p")!!)
+        assertNull(computed.bold)
+        assertTrue(!computed.hidden)
+        assertEquals(true, computed.italic)
+    }
+
+    @Test
+    fun `utf8 bom does not corrupt leading rule or at-rule`() {
+        val r = resolver("\uFEFF@charset \"utf-8\"; p { font-weight: bold; }")
+        val d = doc("<p id='p'>Hello</p>")
+        assertEquals(true, r.computed(d.selectFirst("#p")!!).bold)
+
+        val r2 = resolver("\uFEFFbody { font-style: italic; }")
+        val d2 = doc("<body><p id='p'>Hello</p></body>")
+        assertEquals(true, r2.computed(d2.selectFirst("#p")!!).italic)
+    }
+
+    @Test
+    fun `font-face selects supported fallback url when woff2 appears first`() {
+        val r = resolver(
+            """
+            @font-face {
+                font-family: "ReaderFont";
+                src: url("fonts/book.woff2") format("woff2"), url("fonts/book.ttf") format("truetype");
+            }
+            """.trimIndent(),
+        )
+        val face = r.fontFaces.single()
+        assertEquals("fonts/book.ttf", face.src)
+    }
+
+    @Test
+    fun `braces and comment markers inside strings do not corrupt stylesheet parsing`() {
+        val r = resolver(
+            """
+            p.first::before { content: "} /* open"; }
+            p.second::after { content: "*/ still literal"; font-weight: bold; }
+            p.after { font-style: italic; }
+            """.trimIndent(),
+        )
+        val d = doc("<p id='f' class='first'>1</p><p id='s' class='second'>2</p><p id='a' class='after'>3</p>")
+        assertEquals("} /* open", r.generated(d.selectFirst("#f")!!, after = false)?.text)
+        val afterSecond = r.generated(d.selectFirst("#s")!!, after = true)
+        assertEquals("*/ still literal", afterSecond?.text)
+        assertEquals(true, afterSecond?.bold)
+        assertEquals(true, r.computed(d.selectFirst("#a")!!).italic)
+    }
+
+    @Test
+    fun `same-element custom property references resolve and generated supports var and shorthands`() {
+        val r = resolver(
+            """
+            p {
+                --a: 1.5em;
+                --b: var(--a);
+                --c: var(--d);
+                --d: var(--c);
+                --tag: "[";
+                font-size: var(--b);
+            }
+            p::before {
+                content: var(--tag);
+                font: italic bold 18px/1.2 Serif;
+                background: #ff0000;
+            }
+            """.trimIndent(),
+        )
+        val d = doc("<p id='p'>Hello</p>")
+        val p = d.selectFirst("#p")!!
+        assertEquals(1.5f, r.computed(p).fontSizeEm, 0.001f)
+        val gen = r.generated(p, after = false)!!
+        assertEquals("[", gen.text)
+        assertEquals(true, gen.italic)
+        assertEquals(true, gen.bold)
+        assertEquals(0xFFFF0000.toInt(), gen.backgroundColorArgb)
+    }
+
+    @Test
+    fun `negative font size is ignored and wide keywords reset tag defaults`() {
+        val r = resolver(
+            """
+            #parent { font-family: monospace; }
+            #neg { font-size: 20px; }
+            #neg-child { font-size: -12px; }
+            em.reset { font-style: initial; }
+            strong.reset { font-weight: initial; }
+            code.reset { font-family: inherit; }
+            sup.reset { vertical-align: baseline; }
+            """.trimIndent(),
+        )
+        val d = doc(
+            "<div id='parent'><code id='code' class='reset'>c</code></div>" +
+                "<div id='neg'><span id='neg-child'>n</span></div>" +
+                "<em id='em' class='reset'>e</em>" +
+                "<strong id='strong' class='reset'>s</strong>" +
+                "<sup id='sup' class='reset'>2</sup>",
+        )
+        assertEquals(1.25f, r.computed(d.selectFirst("#neg-child")!!).fontSizeEm, 0.001f)
+        assertNull(r.computed(d.selectFirst("#em")!!).italic)
+        assertNull(r.computed(d.selectFirst("#strong")!!).bold)
+        assertEquals(true, r.computed(d.selectFirst("#code")!!).monospace)
+        assertTrue(!r.computed(d.selectFirst("#sup")!!).superScript)
+    }
+
+    @Test
+    fun `not supports pseudo-classes such as first-child and nth-child`() {
+        val r = resolver(
+            """
+            p:not(:first-child) { font-style: italic; }
+            li:not(:nth-child(2n + 1)) { font-weight: bold; }
+            """.trimIndent(),
+        )
+        val d = doc(
+            "<div><p id='p1'>1</p><p id='p2'>2</p></div>" +
+                "<ul><li id='l1'>1</li><li id='l2'>2</li><li id='l3'>3</li></ul>",
+        )
+        assertNull(r.computed(d.selectFirst("#p1")!!).italic)
+        assertEquals(true, r.computed(d.selectFirst("#p2")!!).italic)
+        assertNull(r.computed(d.selectFirst("#l1")!!).bold)
+        assertEquals(true, r.computed(d.selectFirst("#l2")!!).bold)
+        assertNull(r.computed(d.selectFirst("#l3")!!).bold)
+    }
 }

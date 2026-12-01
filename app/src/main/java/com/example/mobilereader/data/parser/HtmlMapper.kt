@@ -18,6 +18,7 @@ import com.example.mobilereader.data.model.BIDI_TAG
 import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.data.model.EXTERNAL_LINK_TAG
 import com.example.mobilereader.data.model.FOOTNOTE_TAG
+import com.example.mobilereader.data.model.INLINE_IMAGE_TAG
 import com.example.mobilereader.data.model.LINK_TAG
 import com.example.mobilereader.data.model.InlineBidiMode
 import com.example.mobilereader.data.model.InlineImageSize
@@ -95,6 +96,7 @@ class HtmlMapper(
         if (css == null && (body.hasAttr("style") || body.selectFirst("[style]") != null)) {
             css = CssResolver(emptyList())
         }
+        registerElementAnchors(body)
         walk(body, quote = false)
         flushPending(quote = false)
         return out.toList()
@@ -102,6 +104,21 @@ class HtmlMapper(
 
     private fun registerAnchor(id: String) {
         if (id.isNotEmpty()) anchors.putIfAbsent(id, out.size)
+    }
+
+    private fun registerElementAnchors(element: Element) {
+        registerAnchor(element.attr("id"))
+        if (element.normalName() == "a") {
+            registerAnchor(element.attr("name"))
+        }
+    }
+
+    private fun registerSubtreeAnchors(element: Element, skipNestedLists: Boolean = false) {
+        registerElementAnchors(element)
+        for (child in element.children()) {
+            if (skipNestedLists && child.normalName() in NESTED_LIST_TAGS) continue
+            registerSubtreeAnchors(child, skipNestedLists)
+        }
     }
 
     private fun walk(container: Element, quote: Boolean, depth: Int = 0) {
@@ -123,7 +140,7 @@ class HtmlMapper(
 
                     val richNoteContainer = isSemanticNoteContainer(node)
                     if (richNoteContainer) flushPending(quote)
-                    registerAnchor(node.attr("id"))
+                    registerElementAnchors(node)
                     val noteStart = out.size
                     walkElement(node, quote, depth + 1)
                     if (richNoteContainer) {
@@ -204,9 +221,14 @@ class HtmlMapper(
         }
 
         when (node.normalName()) {
-            "p", "li", "dt", "dd", "pre" -> {
+            "p", "dt", "pre" -> {
                 flushPending(quote)
                 emitParagraph(node, quote, depth)
+            }
+
+            "li", "dd" -> {
+                flushPending(quote)
+                emitListItemOrDefinition(node, quote, depth)
             }
 
             "h1", "h2", "h3", "h4", "h5", "h6" -> {
@@ -392,8 +414,14 @@ class HtmlMapper(
         val owner = pendingInlineOwner
         pendingInline = mutableListOf()
         pendingInlineOwner = null
+        nodes.forEach { node ->
+            if (node is Element) {
+                registerSubtreeAnchors(node)
+            }
+        }
         val builder = InlineTextBuilder()
         nodes.forEach { appendInline(it, builder) }
+        val inlineRefs = builder.imageRefs.toSet()
         val hasText = !builder.isBlank
         if (hasText) {
             val level = headingLevel ?: owner?.let(::titleClassLevel)
@@ -411,6 +439,15 @@ class HtmlMapper(
                 )
             }
         }
+        nodes.filterIsInstance<Element>().forEach { node ->
+            emitUnrenderedMedia(
+                root = node,
+                hasText = hasText,
+                inlineRefs = inlineRefs,
+                skipNestedLists = false,
+                includeRoot = true,
+            )
+        }
     }
 
 
@@ -422,9 +459,78 @@ class HtmlMapper(
         )
     }
 
+    private fun nextListItemMarker(element: Element): String {
+        val context = listStack.lastOrNull() ?: return "• "
+        if (context.ordered) {
+            element.attr("value").toIntOrNull()?.let { context.nextIndex = it }
+        }
+        val marker = ListMarkers.marker(context.styleType, context.nextIndex)
+        if (context.ordered) context.nextIndex++
+        return marker
+    }
+
+    private fun hasBlockDescendantExcludingNestedLists(element: Element): Boolean {
+        for (child in element.children()) {
+            val tag = child.normalName()
+            if (tag in NESTED_LIST_TAGS) continue
+            if (tag in LIST_ITEM_BLOCK_TAGS ||
+                css?.computed(child)?.display in setOf("block", "list-item", "table") ||
+                hasBlockDescendantExcludingNestedLists(child)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun prependMarker(marker: String, text: AnnotatedString): AnnotatedString {
+        val builder = AnnotatedString.Builder(marker.length + text.length)
+        builder.append(marker)
+        builder.append(text)
+        return builder.toAnnotatedString()
+    }
+
+    private fun emitListItemOrDefinition(element: Element, quote: Boolean, depth: Int) {
+        if (!hasBlockDescendantExcludingNestedLists(element)) {
+            emitParagraph(element, quote, depth)
+            return
+        }
+        registerElementAnchors(element)
+        val marker = if (element.normalName() == "li") nextListItemMarker(element) else ""
+        val startIndex = out.size
+        walk(element, quote, depth)
+        flushPending(quote)
+        if (marker.isNotEmpty()) {
+            if (out.size > startIndex) {
+                when (val first = out[startIndex]) {
+                    is ContentElement.Paragraph -> out[startIndex] = first.copy(
+                        text = prependMarker(marker, first.text),
+                    )
+                    is ContentElement.Heading -> out[startIndex] = first.copy(
+                        styledText = prependMarker(marker, first.styledText),
+                    )
+                    else -> out.add(
+                        startIndex,
+                        ContentElement.Paragraph(
+                            AnnotatedString(marker.trimEnd()),
+                            if (quote) ParagraphStyle.QUOTE else ParagraphStyle.NORMAL,
+                            blockStyleFor(element),
+                        ),
+                    )
+                }
+            } else {
+                out += ContentElement.Paragraph(
+                    AnnotatedString(marker),
+                    if (quote) ParagraphStyle.QUOTE else ParagraphStyle.NORMAL,
+                    blockStyleFor(element),
+                )
+            }
+        }
+    }
+
     private fun emitParagraph(element: Element, quote: Boolean, depth: Int) {
 
-        element.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(element, skipNestedLists = true)
 
         val ownTitleLevel = titleClassLevel(element)
         val level = headingLevel ?: ownTitleLevel
@@ -441,16 +547,7 @@ class HtmlMapper(
         val preformatted = element.normalName() == "pre"
         if (preformatted) builder.pushStyle(SpanStyle(fontFamily = FontFamily.Monospace))
         if (element.normalName() == "li") {
-            val context = listStack.lastOrNull()
-            if (context != null) {
-                if (context.ordered) {
-                    element.attr("value").toIntOrNull()?.let { context.nextIndex = it }
-                }
-                builder.text(ListMarkers.marker(context.styleType, context.nextIndex))
-                if (context.ordered) context.nextIndex++
-            } else {
-                builder.text("• ")
-            }
+            builder.text(nextListItemMarker(element))
         }
 
         appendGeneratedRun(builder, generated(element, after = false))
@@ -489,16 +586,13 @@ class HtmlMapper(
 
 
         val inlineRefs = builder.imageRefs.toSet()
-        element.select("img").forEach { image ->
-            val path = resolveImage(image.attr("src"))
-            if (!hasText || isBlockLikeMedia(image) || path != null && path !in inlineRefs) {
-                emitImage(image.attr("src"), image)
-            }
-        }
-        element.select("svg").forEach { svg ->
-            val path = resolveSvg(svg)
-            if (!hasText || path !in inlineRefs) path?.let { out += imageElement(it, svg) }
-        }
+        emitUnrenderedMedia(
+            root = element,
+            hasText = hasText,
+            inlineRefs = inlineRefs,
+            skipNestedLists = true,
+            includeRoot = false,
+        )
         element.children()
             .filter { it.normalName() in NESTED_LIST_TAGS }
             .forEach { nested ->
@@ -507,7 +601,7 @@ class HtmlMapper(
     }
 
     private fun emitHeading(element: Element, level: Int) {
-        element.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(element)
         val builder = InlineTextBuilder()
         appendGeneratedRun(builder, generated(element, after = false))
         appendChildrenInline(element, builder)
@@ -521,16 +615,13 @@ class HtmlMapper(
             )
         }
         val inlineRefs = builder.imageRefs.toSet()
-        element.select("img").forEach { image ->
-            val path = resolveImage(image.attr("src"))
-            if (!hasText || isBlockLikeMedia(image) || path != null && path !in inlineRefs) {
-                emitImage(image.attr("src"), image)
-            }
-        }
-        element.select("svg").forEach { svg ->
-            val path = resolveSvg(svg)
-            if (!hasText || path !in inlineRefs) path?.let { out += imageElement(it, svg) }
-        }
+        emitUnrenderedMedia(
+            root = element,
+            hasText = hasText,
+            inlineRefs = inlineRefs,
+            skipNestedLists = false,
+            includeRoot = false,
+        )
     }
 
     private fun emitMathBlock(element: Element, quote: Boolean) {
@@ -553,7 +644,7 @@ class HtmlMapper(
 
 
     private fun emitCaptionLike(node: Element, quote: Boolean) {
-        node.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(node)
         val builder = InlineTextBuilder()
         appendChildrenInline(node, builder)
         val hasText = !builder.isBlank
@@ -573,21 +664,18 @@ class HtmlMapper(
             )
         }
         val inlineRefs = builder.imageRefs.toSet()
-        node.select("img").forEach { image ->
-            val path = resolveImage(image.attr("src"))
-            if (!hasText || isBlockLikeMedia(image) || path != null && path !in inlineRefs) {
-                emitImage(image.attr("src"), image)
-            }
-        }
-        node.select("svg").forEach { svg ->
-            val path = resolveSvg(svg)
-            if (!hasText || path !in inlineRefs) path?.let { out += imageElement(it, svg) }
-        }
+        emitUnrenderedMedia(
+            root = node,
+            hasText = hasText,
+            inlineRefs = inlineRefs,
+            skipNestedLists = false,
+            includeRoot = false,
+        )
     }
 
 
     private fun emitSummary(node: Element, quote: Boolean) {
-        node.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(node)
         val builder = InlineTextBuilder()
         appendChildrenInline(node, builder)
         if (builder.isBlank) return
@@ -630,7 +718,7 @@ class HtmlMapper(
     private fun emitTable(table: Element) {
 
 
-        table.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(table)
         val tableBlock = blockStyleFor(table)
 
         table.selectFirst("caption")?.let(::emitTableCaption)
@@ -675,7 +763,12 @@ class HtmlMapper(
 
                 for (row in rows) {
                     for (cell in row.cells) {
-                        if (cell.text.text.isBlank()) continue
+                        if (cell.text.text.isBlank() &&
+                            cell.text.getStringAnnotations(INLINE_IMAGE_TAG, 0, cell.text.length)
+                                .isEmpty()
+                        ) {
+                            continue
+                        }
                         out += ContentElement.Paragraph(
                             cell.text,
                             ParagraphStyle.NORMAL,
@@ -727,9 +820,9 @@ class HtmlMapper(
                 if (!builder.isBlank) builder.lineBreak()
 
 
-                appendInline(child, builder)
+                appendInline(child, builder, allowBlockMediaInline = true)
             } else {
-                appendInline(child, builder)
+                appendInline(child, builder, allowBlockMediaInline = true)
             }
         }
         if (wholeCellStyle != null) builder.pop()
@@ -1140,11 +1233,64 @@ class HtmlMapper(
                 element.text().isBlank()
 
 
+    private fun mediaRef(element: Element): String? = when (element.normalName()) {
+        "img" -> element.attr("src")
+        "image" -> element.attr("xlink:href").ifEmpty { element.attr("href") }
+        else -> null
+    }
+
+    private fun emitUnrenderedMedia(
+        root: Element,
+        hasText: Boolean,
+        inlineRefs: Set<String>,
+        skipNestedLists: Boolean,
+        includeRoot: Boolean,
+    ) {
+        if (css?.computed(root)?.hidden == true) return
+        fun visit(element: Element, isRoot: Boolean) {
+            if (!isRoot && css?.computed(element)?.hidden == true) return
+            val tag = element.normalName()
+            if (!isRoot && skipNestedLists && tag in NESTED_LIST_TAGS) return
+            if (!isRoot && isMathElement(element)) return
+            when (tag) {
+                "img", "image" -> {
+                    val src = mediaRef(element).orEmpty()
+                    val path = if (src.isNotEmpty()) resolveImage(src) else null
+                    if (!hasText || isBlockLikeMedia(element) || (path != null && path !in inlineRefs)) {
+                        emitImage(src, element)
+                    }
+                    return
+                }
+                "svg" -> {
+                    val path = resolveSvg(element)
+                    if (path != null && (!hasText || isBlockLikeMedia(element) || path !in inlineRefs)) {
+                        val alt = element.attr("aria-label").ifBlank {
+                            element.selectFirst("title")?.text().orEmpty()
+                        }.trim().takeIf(String::isNotEmpty)
+                        out += imageElement(path, element, alt)
+                    }
+                    return
+                }
+            }
+            for (child in element.children()) {
+                visit(child, isRoot = false)
+            }
+        }
+        if (includeRoot) {
+            visit(root, isRoot = true)
+        } else {
+            for (child in root.children()) {
+                visit(child, isRoot = false)
+            }
+        }
+    }
+
     private fun appendChildrenInline(
         element: Element,
         out: InlineTextBuilder,
         preserveWhitespace: Boolean = false,
         depth: Int = 0,
+        allowBlockMediaInline: Boolean = false,
     ) {
         for (child in element.childNodes()) {
             appendInline(
@@ -1152,6 +1298,7 @@ class HtmlMapper(
                 out,
                 preserveWhitespace,
                 depth + 1,
+                allowBlockMediaInline,
             )
         }
     }
@@ -1170,6 +1317,7 @@ class HtmlMapper(
         out: InlineTextBuilder,
         preserveWhitespace: Boolean = false,
         depth: Int = 0,
+        allowBlockMediaInline: Boolean = false,
     ) {
         when (node) {
             is TextNode -> if (preserveWhitespace) {
@@ -1201,7 +1349,7 @@ class HtmlMapper(
                         "br" -> out.lineBreak()
                         "wbr" -> out.wordBreakOpportunity()
                         "img", "image" -> {
-                            if (!isBlockLikeMedia(node)) {
+                            if (allowBlockMediaInline || !isBlockLikeMedia(node)) {
                                 val src = if (node.normalName() == "img") {
                                     node.attr("src")
                                 } else {
@@ -1226,7 +1374,7 @@ class HtmlMapper(
                         }
 
                         "svg" -> {
-                            if (!isBlockLikeMedia(node)) {
+                            if (allowBlockMediaInline || !isBlockLikeMedia(node)) {
                                 resolveSvg(node)?.let { path ->
                                     val alt = node.attr("aria-label").ifBlank {
                                         node.selectFirst("title")?.text().orEmpty()
@@ -1247,7 +1395,7 @@ class HtmlMapper(
 
 
                         "ruby" -> appendChildrenInline(
-                            node, out, preserveWhitespace, depth
+                            node, out, preserveWhitespace, depth, allowBlockMediaInline,
                         )
 
                         "rp" -> Unit
@@ -1259,7 +1407,7 @@ class HtmlMapper(
                                 ),
                             )
                             appendChildrenInline(
-                                node, out, preserveWhitespace, depth
+                                node, out, preserveWhitespace, depth, allowBlockMediaInline,
                             )
                             out.pop()
                         }
@@ -1274,7 +1422,7 @@ class HtmlMapper(
                                 out.text(open)
                             }
                             appendChildrenInline(
-                                node, out, preserveWhitespace, depth
+                                node, out, preserveWhitespace, depth, allowBlockMediaInline,
                             )
                             if (generatedAfter != null) {
                                 appendGeneratedRun(out, generatedAfter)
@@ -1288,7 +1436,7 @@ class HtmlMapper(
                             val style = inlineStyleFor(node)
                             if (style != null) out.pushStyle(style)
                             appendChildrenInline(
-                                node, out, preserveWhitespace, depth
+                                node, out, preserveWhitespace, depth, allowBlockMediaInline,
                             )
                             if (style != null) out.pop()
                             out.pop()
@@ -1297,6 +1445,9 @@ class HtmlMapper(
                         "a" -> {
                             val href = node.attr("href").trim()
                             val key = href.takeIf { it.isNotEmpty() }?.let(resolveLink)
+                            val style = inlineStyleFor(node)
+                            val generatedBefore = generated(node, after = false)
+                            val generatedAfter = generated(node, after = true)
                             if (key != null) {
                                 linkTargets += key
                                 val note = isNoteReference(node, key)
@@ -1305,20 +1456,32 @@ class HtmlMapper(
                                     if (note) FOOTNOTE_TAG else LINK_TAG,
                                     key,
                                 )
+                                if (style != null) out.pushStyle(style)
+                                appendGeneratedRun(out, generatedBefore)
                                 appendChildrenInline(
-                                    node, out, preserveWhitespace, depth
+                                    node, out, preserveWhitespace, depth, allowBlockMediaInline,
                                 )
+                                appendGeneratedRun(out, generatedAfter)
+                                if (style != null) out.pop()
                                 out.pop()
                             } else if (safeExternalHref(href)) {
                                 out.pushAnnotation(EXTERNAL_LINK_TAG, href)
+                                if (style != null) out.pushStyle(style)
+                                appendGeneratedRun(out, generatedBefore)
                                 appendChildrenInline(
-                                    node, out, preserveWhitespace, depth
+                                    node, out, preserveWhitespace, depth, allowBlockMediaInline,
                                 )
+                                appendGeneratedRun(out, generatedAfter)
+                                if (style != null) out.pop()
                                 out.pop()
                             } else {
+                                if (style != null) out.pushStyle(style)
+                                appendGeneratedRun(out, generatedBefore)
                                 appendChildrenInline(
-                                    node, out, preserveWhitespace, depth
+                                    node, out, preserveWhitespace, depth, allowBlockMediaInline,
                                 )
+                                appendGeneratedRun(out, generatedAfter)
+                                if (style != null) out.pop()
                             }
                         }
 
@@ -1327,7 +1490,7 @@ class HtmlMapper(
                             if (style != null) out.pushStyle(style)
                             appendGeneratedRun(out, generated(node, after = false))
                             appendChildrenInline(
-                                node, out, preserveWhitespace, depth
+                                node, out, preserveWhitespace, depth, allowBlockMediaInline,
                             )
                             appendGeneratedRun(out, generated(node, after = true))
                             if (style != null) out.pop()
@@ -1646,8 +1809,7 @@ class HtmlMapper(
     }
 
     private fun registerMathAnchors(element: Element) {
-        registerAnchor(element.attr("id"))
-        element.select("[id]").forEach { registerAnchor(it.attr("id")) }
+        registerSubtreeAnchors(element)
     }
 
     private fun quoteMarksFor(element: Element): Pair<String, String> {
@@ -1693,6 +1855,13 @@ class HtmlMapper(
         )
         val TITLE_CLASS = Regex("""(?i)title(\d*)""")
         val NESTED_LIST_TAGS = setOf("ul", "ol", "list")
+        val LIST_ITEM_BLOCK_TAGS = setOf(
+            "p", "div", "blockquote", "cite", "poem", "epigraph", "table", "pre",
+            "h1", "h2", "h3", "h4", "h5", "h6", "levelhd", "hd", "bridgehead",
+            "doctitle", "covertitle", "figure", "figcaption", "hr", "dl",
+            "section", "article", "aside", "header", "footer", "main", "nav",
+            "address", "details", "summary", "center",
+        )
         val CELL_BLOCK_TAGS = setOf("p", "div")
         val NOTE_HINT = Regex("(?:^|[-_\\s])(footnote|endnote|noteref|note)(?:$|[-_\\s])")
         val NOTE_ITEM_TAGS = setOf("li", "p", "div", "section", "aside", "note", "prodnote")

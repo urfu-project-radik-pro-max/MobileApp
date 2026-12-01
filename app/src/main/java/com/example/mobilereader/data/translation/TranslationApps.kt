@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 
 
+const val MAX_PROCESS_TEXT_CHARS = 32_000
+
 data class TranslatorApp(val id: String, val label: String, val actionLabel: String)
 
 @Suppress("DEPRECATION")
@@ -36,7 +38,12 @@ fun translationIntent(target: TranslatorApp, text: String): Intent =
     Intent(Intent.ACTION_PROCESS_TEXT).apply {
         type = "text/plain"
         component = requireNotNull(ComponentName.unflattenFromString(target.id))
-        putExtra(Intent.EXTRA_PROCESS_TEXT, text)
+        val payload = if (text.length > MAX_PROCESS_TEXT_CHARS) {
+            text.take(MAX_PROCESS_TEXT_CHARS)
+        } else {
+            text
+        }
+        putExtra(Intent.EXTRA_PROCESS_TEXT, payload)
         putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
     }
 
@@ -56,8 +63,8 @@ class TranslationCoordinator(
     suspend fun choose(text: String, id: String): Boolean {
         if (text.isBlank()) return false
         val target = apps().firstOrNull { it.id == id } ?: return false
-        saveDefault(target.id)
         launch(target, text)
+        saveDefault(target.id)
         return true
     }
 }

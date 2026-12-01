@@ -564,10 +564,13 @@ class ReaderViewModel(
                 ReaderReturnLocation.Main(firstVisibleIndex, charOffset),
             )
         }
-        val fraction = if (currentPage != null && fullPages.size > 1) {
-            currentPage.toFloat() / (fullPages.size - 1)
-        } else {
-            ready.book.progress.fraction
+        val fraction = when {
+            currentPage != null && fullPages.size > 1 ->
+                currentPage.toFloat() / (fullPages.size - 1)
+            currentPage != null && fullPages.size == 1 ->
+                1f
+            else ->
+                (book.value ?: ready.book).progress.fraction
         }
         val chapter = ready.chapterAt(firstVisibleIndex)
         val pageCounts = pageCountsFor(ready, chapter, firstVisibleIndex, charOffset)

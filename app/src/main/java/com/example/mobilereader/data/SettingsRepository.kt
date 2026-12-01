@@ -1,17 +1,22 @@
 package com.example.mobilereader.data
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -73,6 +78,7 @@ data class ReaderSettings(
 
     val startChaptersOnNewPage: Boolean = true,
 
+    val showPageCount: Boolean = true,
     val showChapterPagesLeft: Boolean = false,
 
 
@@ -113,7 +119,10 @@ data class TranslationSettings(
 )
 
 
-private val Context.settingsDataStore by preferencesDataStore(name = "reader_settings")
+private val Context.settingsDataStore by preferencesDataStore(
+    name = "reader_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 internal object PageMarginsSettingsStore {
     private val key = stringPreferencesKey("page_margins")
@@ -152,6 +161,7 @@ class SettingsRepository(private val context: Context) {
         val lineHeight = floatPreferencesKey("line_height")
         val font = stringPreferencesKey("font")
         val chapterNewPage = booleanPreferencesKey("chapter_new_page")
+        val showPageCount = booleanPreferencesKey("show_page_count")
         val chapterPagesLeft = booleanPreferencesKey("chapter_pages_left")
         val invertImages = booleanPreferencesKey("invert_images")
         val pageTurnAnimationEnabled = booleanPreferencesKey("page_turn_animation_enabled")
@@ -174,8 +184,17 @@ class SettingsRepository(private val context: Context) {
     }
 
 
+    private val safeData: Flow<Preferences> =
+        context.settingsDataStore.data.catch { error ->
+            if (error is IOException || error is CorruptionException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+
     suspend fun deviceId(): String {
-        context.settingsDataStore.data.first()[Keys.deviceId]?.let { return it }
+        safeData.first()[Keys.deviceId]?.let { return it }
         val minted = java.util.UUID.randomUUID().toString()
         var result = minted
         context.settingsDataStore.edit { prefs ->
@@ -186,13 +205,13 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settings: Flow<ReaderSettings> =
-        context.settingsDataStore.data.map { it.readReaderSettings() }
+        safeData.map { it.readReaderSettings() }
 
     val appSettings: Flow<AppSettings> =
-        context.settingsDataStore.data.map { it.readAppSettings() }
+        safeData.map { it.readAppSettings() }
 
     val translationSettings: Flow<TranslationSettings> =
-        context.settingsDataStore.data.map { preferences ->
+        safeData.map { preferences ->
             TranslationSettings(
                 contextPageCount = (preferences[Keys.translationContextPageCount] ?: 2).coerceIn(1, 5),
                 instruction = preferences[Keys.translationInstruction].orEmpty(),
@@ -215,7 +234,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     val libraryViewMode: Flow<LibraryViewMode> =
-        context.settingsDataStore.data.map { prefs ->
+        safeData.map { prefs ->
             enumOrDefault(prefs[Keys.libraryViewMode], LibraryViewMode.GRID)
         }
 
@@ -231,6 +250,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.font] = updated.font.name
             PageMarginsSettingsStore.write(prefs, updated.pageMargins)
             prefs[Keys.chapterNewPage] = updated.startChaptersOnNewPage
+            prefs[Keys.showPageCount] = updated.showPageCount
             prefs[Keys.chapterPagesLeft] = updated.showChapterPagesLeft
             prefs[Keys.invertImages] = updated.invertImages
             prefs[Keys.pageTurnAnimationEnabled] = updated.pageTurnAnimationEnabled
@@ -239,8 +259,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun updateApp(transform: (AppSettings) -> AppSettings) {
+        var saved: AppSettings? = null
         context.settingsDataStore.edit { prefs ->
             val updated = transform(prefs.readAppSettings())
+            saved = updated
             prefs[Keys.appTheme] = updated.theme.name
             prefs[Keys.dynamicColor] = updated.dynamicColor
             prefs[Keys.startupDestination] = updated.startupDestination.name
@@ -253,6 +275,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.autoInvertImages] = updated.autoInvertImages
             prefs[Keys.libraryViewMode] = updated.viewMode.name
         }
+        saved?.let { rememberBootAppearance(context, it.theme, it.dynamicColor) }
     }
 
     private fun Preferences.readReaderSettings(): ReaderSettings {
@@ -263,6 +286,7 @@ class SettingsRepository(private val context: Context) {
             font = enumOrDefault(this[Keys.font], defaults.font),
             pageMargins = PageMarginsSettingsStore.read(this),
             startChaptersOnNewPage = this[Keys.chapterNewPage] ?: defaults.startChaptersOnNewPage,
+            showPageCount = this[Keys.showPageCount] ?: defaults.showPageCount,
             showChapterPagesLeft = this[Keys.chapterPagesLeft] ?: defaults.showChapterPagesLeft,
             invertImages = this[Keys.invertImages] ?: defaults.invertImages,
             pageTurnAnimationEnabled = this[Keys.pageTurnAnimationEnabled]

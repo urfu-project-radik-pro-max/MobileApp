@@ -31,13 +31,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.mobilereader.data.AppSettings
+import com.example.mobilereader.data.SettingsRepository
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.ui.library.LibraryScreen
 import com.example.mobilereader.ui.reader.ReaderScreen
 import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.isDark
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 enum class VolumeKeyPhase {
@@ -84,11 +84,10 @@ class MainActivity : ComponentActivity() {
     private var volumeDownPressState: VolumePressState? = null
     private val readerApplication by lazy { application as MobileReaderApp }
     private val bookRepository get() = readerApplication.bookRepository
+    private val libraryActions get() = readerApplication.libraryActions
     private var bookRoute by mutableStateOf<BookRoute>(BookRoute.Starting)
     private var restoredPickerPending = false
     private var openingProblem by mutableStateOf<String?>(null)
-    private var deletingBookId by mutableStateOf<String?>(null)
-    private var deletionJob: Job? = null
     private val openBookPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { selectedUri ->
             restoredPickerPending = false
@@ -101,14 +100,29 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val bootTheme = SettingsRepository.bootTheme(this)
+        val bootDynamicColor = SettingsRepository.bootDynamicColor(this)
+        if (bootTheme.isDark()) {
+            window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+            window.statusBarColor = android.graphics.Color.BLACK
+            window.navigationBarColor = android.graphics.Color.BLACK
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openingProblem = savedInstanceState?.getString("libraryProblem")
+        if (libraryActions.importing.value) {
+            bookRoute = BookRoute.Importing
+        }
         lifecycleScope.launch {
             val savedRoute = savedInstanceState?.getString("bookRoute")
             try {
                 bookRepository.initialize()
-                if (bookRoute == BookRoute.Starting) {
+                if (libraryActions.importing.value) {
+                    bookRoute = BookRoute.Importing
+                } else if (bookRoute == BookRoute.Starting) {
                     bookRoute = initialBookRoute(
                         hasSavedState = savedInstanceState != null && savedRoute != "starting",
                         savedBookId = savedInstanceState?.getString("selectedBookId"),
@@ -122,12 +136,45 @@ class MainActivity : ComponentActivity() {
                 throw problem
             } catch (problem: Exception) {
                 showLibraryCheckError(problem)
-                bookRoute = BookRoute.Library
+                if (!libraryActions.importing.value) {
+                    bookRoute = BookRoute.Library
+                }
             }
         }
         setContent {
             val appSettings by readerApplication.settingsRepository.appSettings
-                .collectAsStateWithLifecycle(initialValue = AppSettings())
+                .collectAsStateWithLifecycle(
+                    initialValue = AppSettings(
+                        theme = bootTheme,
+                        dynamicColor = bootDynamicColor,
+                    ),
+                )
+            val deletingBookId by libraryActions.deletingBookId.collectAsStateWithLifecycle()
+            val actionEvent by libraryActions.event.collectAsStateWithLifecycle()
+            LaunchedEffect(actionEvent) {
+                val pending = actionEvent ?: return@LaunchedEffect
+                when (pending) {
+                    is LibraryActionEvent.Imported -> {
+                        bookRepository.initialize()
+                        openStoredBook(pending.bookId)
+                    }
+                    LibraryActionEvent.ImportFailed -> {
+                        openingProblem = getString(R.string.library_import_error)
+                        bookRoute = BookRoute.Library
+                    }
+                    LibraryActionEvent.DeleteFailed -> {
+                        openingProblem = getString(R.string.library_delete_error)
+                    }
+                }
+                libraryActions.consumeEvent(pending)
+            }
+            LaunchedEffect(appSettings.theme, appSettings.dynamicColor) {
+                SettingsRepository.rememberBootAppearance(
+                    this@MainActivity,
+                    appSettings.theme,
+                    appSettings.dynamicColor,
+                )
+            }
             val libraryState = rememberSaveableStateHolder()
             MobileReaderTheme(
                 appSettings.theme,
@@ -290,7 +337,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openStoredBook(bookId: String) {
-        if (deletingBookId == bookId) return
+        if (libraryActions.deletingBookId.value == bookId) return
         if (bookRepository.bookById(bookId) == null) {
             openingProblem = getString(R.string.library_book_missing)
             bookRoute = BookRoute.Library
@@ -301,38 +348,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deleteBook(bookId: String) {
-        if (deletingBookId != null) return
-        deletingBookId = bookId
         openingProblem = null
-        deletionJob = lifecycleScope.launch {
-            try {
-                bookRepository.deleteBook(bookId)
-            } catch (problem: CancellationException) {
-                throw problem
-            } catch (problem: Exception) {
-                Log.w("MobileReader", "Could not finish deleting book", problem)
-                openingProblem = getString(R.string.library_delete_error)
-            } finally {
-                deletingBookId = null
-            }
-        }
+        libraryActions.startDelete(bookId)
     }
 
     private fun importSelectedBook(selectedUri: Uri) {
         openingProblem = null
-        lifecycleScope.launch {
-            try {
-                deletionJob?.join()
-                val importedBook = bookRepository.importEpub(selectedUri)
-                openStoredBook(importedBook.id)
-            } catch (problem: CancellationException) {
-                throw problem
-            } catch (problem: Exception) {
-                Log.w("MobileReader", "Could not import EPUB", problem)
-                openingProblem = getString(R.string.library_import_error)
-                bookRoute = BookRoute.Library
-            }
-        }
+        libraryActions.startImport(selectedUri)
     }
 }
 

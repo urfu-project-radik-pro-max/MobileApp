@@ -20,7 +20,7 @@ class TranslationCoordinatorTest {
         assertTrue(events.isEmpty())
     }
 
-    @Test fun `chosen component is saved before receiving exactly the selected text`() = runTest {
+    @Test fun `chosen component is launched before being saved as default`() = runTest {
         val events = mutableListOf<String>()
         val coordinator = TranslationCoordinator(
             apps = { listOf(first, second) },
@@ -28,7 +28,7 @@ class TranslationCoordinatorTest {
             launch = { app, text -> events += "launch:${app.id}:$text" },
         )
         assertTrue(coordinator.choose("Обраний текст — selected text", second.id))
-        assertEquals(listOf("save:${second.id}", "launch:${second.id}:Обраний текст — selected text"), events)
+        assertEquals(listOf("launch:${second.id}:Обраний текст — selected text", "save:${second.id}"), events)
     }
 
     @Test fun `subsequent translations launch preferred activity directly without saving again`() = runTest {
@@ -70,16 +70,34 @@ class TranslationCoordinatorTest {
         assertEquals(listOf(first.id, second.id), launches)
     }
 
-    @Test fun `failed preference write does not pretend the choice was remembered`() = runTest {
+    @Test fun `failed preference write propagates after launch`() = runTest {
+        val events = mutableListOf<String>()
         val coordinator = TranslationCoordinator(
             apps = { listOf(first) },
             saveDefault = { throw IOException("storage unavailable") },
-            launch = { _, _ -> fail("Do not hand off before saving the default") },
+            launch = { app, _ -> events += "launch:${app.id}" },
         )
         try {
             coordinator.choose("Text", first.id)
             fail("Expected persistence failure")
-        } catch (_: IOException) { }
+        } catch (_: IOException) {
+            assertEquals(listOf("launch:${first.id}"), events)
+        }
+    }
+
+    @Test fun `failed launch does not save translator as default`() = runTest {
+        var saved = false
+        val coordinator = TranslationCoordinator(
+            apps = { listOf(first) },
+            saveDefault = { saved = true },
+            launch = { _, _ -> throw SecurityException("denied") },
+        )
+        try {
+            coordinator.choose("Text", first.id)
+            fail("Expected launch failure")
+        } catch (_: SecurityException) {
+            assertFalse(saved)
+        }
     }
 
     @Test fun `empty selection does not query apps or launch translation`() = runTest {

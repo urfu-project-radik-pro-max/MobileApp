@@ -27,11 +27,11 @@ class EpubAdvancedPackageTest {
         name: String,
         opf: String,
         entries: Map<String, String>,
+        binaryEntries: Map<String, ByteArray> = emptyMap(),
     ): File {
         val file = tempFolder.newFile(name)
         ZipOutputStream(file.outputStream()).use { zip ->
-            fun entry(path: String, text: String, stored: Boolean = false) {
-                val bytes = text.toByteArray()
+            fun putBytes(path: String, bytes: ByteArray, stored: Boolean = false) {
                 val zipEntry = ZipEntry(path)
                 if (stored) {
                     zipEntry.method = ZipEntry.STORED
@@ -43,6 +43,9 @@ class EpubAdvancedPackageTest {
                 zip.write(bytes)
                 zip.closeEntry()
             }
+            fun entry(path: String, text: String, stored: Boolean = false) {
+                putBytes(path, text.toByteArray(), stored)
+            }
             entry("mimetype", "application/epub+zip", stored = true)
             entry(
                 "META-INF/container.xml",
@@ -50,6 +53,7 @@ class EpubAdvancedPackageTest {
             )
             entry("OEBPS/content.opf", opf)
             entries.forEach { (path, text) -> entry("OEBPS/$path", text) }
+            binaryEntries.forEach { (path, bytes) -> putBytes("OEBPS/$path", bytes) }
         }
         return file
     }
@@ -438,6 +442,86 @@ class EpubAdvancedPackageTest {
         assertTrue(content.chapters.isEmpty())
         assertEquals("Not reading order.", content.linkedDocuments.values.single()
             .elements.single().visibleText())
+    }
+
+    @Test
+    fun `blank linear spine page is skipped without aborting book open`() {
+        val file = epub(
+            "blank-spacer.epub",
+            """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0"><metadata><dc:title>Spacer</dc:title></metadata><manifest><item id="blank" href="blank.xhtml" media-type="application/xhtml+xml"/><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="blank"/><itemref idref="ch"/></spine></package>""",
+            mapOf(
+                "blank.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body><div></div></body></html>""",
+                "ch.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Actual chapter.</p></body></html>""",
+            ),
+        )
+
+        val content = EpubParser.parseContent(file, tempFolder.newFolder())
+        assertEquals(1, content.chapters.size)
+        assertEquals("Actual chapter.", content.chapters.single().elements.single().visibleText())
+    }
+
+    @Test
+    fun `body id, legacy a name, and inline wrapped anchors resolve in toc and links`() {
+        val file = epub(
+            "anchors.epub",
+            """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><metadata><dc:title>Anchors</dc:title></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/></manifest><spine toc="ncx"><itemref idref="c1"/><itemref idref="c2"/></spine></package>""",
+            mapOf(
+                "toc.ncx" to """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint><navLabel><text>Chapter One</text></navLabel><content src="c1.xhtml"/></navPoint><navPoint><navLabel><text>Chapter Two</text></navLabel><content src="c2.xhtml#body-start"/></navPoint></navMap></ncx>""",
+                "c1.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body><p><a href="c2.xhtml#legacy-name">Legacy</a> <a href="c2.xhtml#inline-wrap">Inline</a></p></body></html>""",
+                "c2.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body id="body-start"><p><a name="legacy-name"/>Second chapter.</p><div><span><a id="inline-wrap">Wrapped</a></span></div></body></html>""",
+            ),
+        )
+
+        val content = EpubParser.parseContent(file, tempFolder.newFolder())
+        assertEquals(listOf("Chapter One", "Chapter Two"), content.chapters.map { it.title })
+        assertEquals(1 to 0, content.linkTargets.getValue("OEBPS/c2.xhtml#legacy-name"))
+        assertEquals(1 to 1, content.linkTargets.getValue("OEBPS/c2.xhtml#inline-wrap"))
+    }
+
+    @Test
+    fun `utf16 and namespace-prefixed opf and ncx parse metadata and toc`() {
+        val file = tempFolder.newFile("prefixed-utf16.epub")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            fun put(path: String, bytes: ByteArray) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            put("mimetype", "application/epub+zip".toByteArray())
+            put(
+                "META-INF/container.xml",
+                """<c:container xmlns:c="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><c:rootfiles><c:rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></c:rootfiles></c:container>""".toByteArray(),
+            )
+            val opf = """<?xml version="1.0" encoding="UTF-16"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><opf:metadata><dc:title>Prefixed Book</dc:title><dc:creator opf:role="aut">Jane Author</dc:creator><dc:language>en</dc:language></opf:metadata><opf:manifest><opf:item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><opf:item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></opf:manifest><opf:spine toc="ncx"><opf:itemref idref="ch"/></opf:spine></opf:package>"""
+            val ncx = """<?xml version="1.0" encoding="UTF-16"?><ncx:ncx xmlns:ncx="http://www.daisy.org/z3986/2005/ncx/"><ncx:navMap><ncx:navPoint><ncx:navLabel><ncx:text>Prefixed Chapter</ncx:text></ncx:navLabel><ncx:content src="ch.xhtml"/></ncx:navPoint></ncx:navMap></ncx:ncx>"""
+            put("OEBPS/content.opf", opf.toByteArray(Charsets.UTF_16))
+            put("OEBPS/toc.ncx", ncx.toByteArray(Charsets.UTF_16))
+            put("OEBPS/ch.xhtml", """<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Content</p></body></html>""".toByteArray())
+        }
+
+        val metadata = EpubParser.parseMetadata(file)
+        assertEquals("Prefixed Book", metadata.title)
+        assertEquals("Jane Author", metadata.author)
+        val content = EpubParser.parseContent(file, tempFolder.newFolder())
+        assertEquals("Prefixed Chapter", content.chapters.single().title)
+        assertEquals("Content", content.chapters.single().elements.single().visibleText())
+    }
+
+    @Test
+    fun `meta cover pointing to xhtml page extracts referenced image instead of markup`() {
+        val coverBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4)
+        val file = epub(
+            "xhtml-cover.epub",
+            """<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0"><metadata><dc:title>XHTML Cover</dc:title><meta name="cover" content="cover-page"/></metadata><manifest><item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/><item id="cover-img" href="images/poster.png" media-type="image/png"/><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="cover-page"/><itemref idref="ch"/></spine></package>""",
+            mapOf(
+                "cover.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="images/poster.png" alt="Poster"/></body></html>""",
+                "ch.xhtml" to """<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Body text.</p></body></html>""",
+            ),
+            binaryEntries = mapOf("images/poster.png" to coverBytes),
+        )
+
+        val metadata = EpubParser.parseMetadata(file)
+        assertTrue(metadata.coverBytes.contentEquals(coverBytes))
     }
 
     private fun ContentElement.visibleText(): String? = when (this) {

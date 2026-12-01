@@ -215,6 +215,21 @@ sealed interface ContentElement {
         fun flatText(): String = rows.joinToString("\n") { row ->
             row.cells.joinToString("  ") { it.text.text }
         }
+
+        fun rowCharStart(rowIndex: Int): Int {
+            val clamped = rowIndex.coerceIn(0, rows.size)
+            var offset = 0
+            for (index in 0 until clamped) {
+                val cells = rows[index].cells
+                for (cellIndex in cells.indices) {
+                    if (cellIndex > 0) offset += 2
+                    offset += cells[cellIndex].text.text.length
+                }
+                if (index + 1 < clamped) offset += 1
+            }
+            if (clamped in 1 until rows.size) offset += 1
+            return offset
+        }
     }
 }
 

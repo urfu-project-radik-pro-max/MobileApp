@@ -86,6 +86,13 @@ class CssResolver(
                 context.siblingIndex(element, ofType = true) == 1
         }
 
+        object Root : PseudoClass {
+            override fun matches(element: Element, context: SelectorMatchContext): Boolean {
+                val parent = element.parent()
+                return parent == null || parent.normalName() == "#root"
+            }
+        }
+
 
         class Nth(private val a: Int, private val b: Int, private val ofType: Boolean) : PseudoClass {
             override fun matches(element: Element, context: SelectorMatchContext): Boolean {
@@ -343,21 +350,41 @@ class CssResolver(
         val pool = if (after) afterRules else beforeRules
         if (pool.size == 0) return null
         val merged = cascade(pool, element, inline = null) ?: return null
-        val text = merged["content"]?.value?.let { parseContentValue(it) } ?: return null
+        val inherited = computed(element)
+        var customProps = inherited.customProps
+        if (merged.keys.any { it.startsWith("--") }) {
+            val own = LinkedHashMap(inherited.customProps)
+            for ((property, declaration) in merged) {
+                if (property.startsWith("--")) {
+                    val v = declaration.value
+                    own[property] = substituteVars(v, own) ?: v
+                }
+            }
+            customProps = own
+        }
+        val rawContent = merged["content"]?.let {
+            val v = it.value
+            if ("var(" in v) substituteVars(v, customProps) else v
+        } ?: return null
+        val text = parseContentValue(rawContent) ?: return null
         if (text.isBlank()) return null
 
         var italic: Boolean? = null
         var bold: Boolean? = null
         var scale = 1f
-        val inherited = computed(element)
-        var foreground = merged["color"]?.value?.let {
+        var foreground = merged["color"]?.let {
+            resolvedDeclarationValue(it, customProps)
+        }?.let {
             resolveForeground(it, inherited.foregroundColorArgb)
         } ?: inherited.foregroundColorArgb
-        var background = merged["background-color"]?.value?.let {
+        var background = merged["background-color"]?.let {
+            resolvedDeclarationValue(it, customProps)
+        }?.let {
             resolveBackground(it, inherited.backgroundColorArgb, foreground)
         }
         for ((property, declaration) in merged) {
-            val value = declaration.value.trim().lowercase()
+            if (property.startsWith("--")) continue
+            val value = resolvedDeclarationValue(declaration, customProps) ?: continue
             when (property) {
                 "font-style" -> when {
                     value.startsWith("italic") || value.startsWith("oblique") -> italic = true
@@ -374,7 +401,7 @@ class CssResolver(
                 }
 
                 "font-size" -> fontSizeFactor(value, 1f)?.let { scale = it }
-                "color", "background-color" -> Unit
+                "color", "background-color", "content" -> Unit
             }
         }
         return GeneratedRun(
@@ -564,13 +591,32 @@ class CssResolver(
 
         val parentProps = parent?.customProps ?: emptyMap()
         var customProps = parentProps
-        if (decl.keys.any { it.startsWith("--") }) {
-            val own = LinkedHashMap(parentProps)
-            for ((property, declaration) in decl) {
-                if (property.startsWith("--")) {
-                    val value = declaration.value
-                    own[property] = substituteVars(value, parentProps) ?: value
+        val ownRawProps = LinkedHashMap<String, String>()
+        for ((property, declaration) in decl) {
+            if (property.startsWith("--")) {
+                ownRawProps[property] = declaration.value
+            }
+        }
+        if (ownRawProps.isNotEmpty()) {
+            val resolvedMap = HashMap<String, String?>(ownRawProps.size)
+            val resolving = HashSet<String>()
+            fun resolveProp(name: String): String? {
+                if (name !in ownRawProps) return parentProps[name]
+                if (resolvedMap.containsKey(name)) return resolvedMap[name]
+                if (!resolving.add(name)) return null
+                val raw = ownRawProps.getValue(name)
+                val value = if ("var(" in raw) {
+                    substituteVarsWith(raw) { ref -> resolveProp(ref) }
+                } else {
+                    raw
                 }
+                resolving.remove(name)
+                resolvedMap[name] = value
+                return value
+            }
+            val own = LinkedHashMap(parentProps)
+            for (name in ownRawProps.keys) {
+                own[name] = resolveProp(name) ?: ownRawProps.getValue(name)
             }
             customProps = own
         }
@@ -668,6 +714,8 @@ class CssResolver(
             val value = resolvedDeclarationValue(declaration, customProps) ?: continue
             when (property) {
                 "font-style" -> when {
+                    value == "inherit" || value == "unset" -> italic = parent?.italic
+                    value in CSS_WIDE_KEYWORDS -> italic = if (parent?.italic == true) false else null
                     value.startsWith("italic") || value.startsWith("oblique") -> italic = true
                     value == "normal" -> italic = false
                 }
@@ -675,6 +723,8 @@ class CssResolver(
                 "font-weight" -> {
                     val number = value.toIntOrNull()
                     when {
+                        value == "inherit" || value == "unset" -> bold = parent?.bold
+                        value in CSS_WIDE_KEYWORDS -> bold = if (parent?.bold == true) false else null
                         value == "bold" || value == "bolder" -> bold = true
                         number != null -> bold = number >= 600
                         value == "normal" || value == "lighter" -> bold = false
@@ -688,7 +738,10 @@ class CssResolver(
                 "color", "background-color" -> Unit
 
                 "font-family" -> when (value) {
-                    "inherit", "unset" -> Unit
+                    "inherit", "unset" -> {
+                        monospace = parent?.monospace ?: false
+                        fontFamilyName = parent?.fontFamilyName
+                    }
                     "initial", "revert", "revert-layer" -> {
                         monospace = false
                         fontFamilyName = null
@@ -701,8 +754,18 @@ class CssResolver(
 
                 "line-height" -> when (value) {
 
-                    "inherit", "unset" -> Unit
-                    "normal", "initial" -> {
+                    "inherit", "unset" -> {
+                        lineHeightNumber = parent?.lineHeightNumber
+                        lineHeightAbsoluteEm = parent?.lineHeightAbsoluteEm
+                        lineHeightMult = safeLineHeightMultiplier(
+                            when {
+                                lineHeightNumber != null -> lineHeightNumber
+                                lineHeightAbsoluteEm != null -> lineHeightAbsoluteEm / fontSize
+                                else -> null
+                            },
+                        )
+                    }
+                    "normal", "initial", "revert", "revert-layer" -> {
                         lineHeightNumber = null
                         lineHeightAbsoluteEm = null
                         lineHeightMult = null
@@ -716,6 +779,8 @@ class CssResolver(
                 }
 
                 "hyphens", "-webkit-hyphens", "-epub-hyphens", "-moz-hyphens" -> when (value) {
+                    "inherit", "unset" -> hyphensAuto = parent?.hyphensAuto
+                    "initial", "revert", "revert-layer" -> hyphensAuto = null
                     "auto" -> hyphensAuto = true
                     "none", "manual" -> hyphensAuto = false
                 }
@@ -732,18 +797,21 @@ class CssResolver(
                 }
 
                 "adobe-hyphenate" -> when (value) {
+                    "inherit", "unset" -> hyphensAuto = parent?.hyphensAuto
+                    "initial", "revert", "revert-layer" -> hyphensAuto = null
                     "explicit", "none" -> hyphensAuto = false
                     "auto" -> hyphensAuto = true
                 }
 
                 "text-align" -> when (value) {
+                    "inherit", "unset" -> align = parent?.textAlign
+                    "initial", "revert", "revert-layer" -> align = null
                     "center" -> align = "center"
                     "right" -> align = "right"
                     "left" -> align = "left"
                     "end" -> align = "end"
                     "start" -> align = "start"
                     "justify" -> align = "justify"
-
                 }
 
                 "display" -> when (value) {
@@ -772,22 +840,55 @@ class CssResolver(
                     }
                 }
 
-                "text-decoration", "text-decoration-line" -> {
-                    if (value.contains("underline")) underline = true
-                    if (value.contains("line-through")) strike = true
-                    if (value == "none") { underline = false; strike = false }
+                "text-decoration", "text-decoration-line" -> when (value) {
+                    "inherit" -> {
+                        underline = parent?.underline ?: false
+                        strike = parent?.strike ?: false
+                    }
+                    "none", "initial", "unset", "revert", "revert-layer" -> {
+                        underline = false
+                        strike = false
+                    }
+                    else -> {
+                        if (value.contains("underline")) underline = true
+                        if (value.contains("line-through")) strike = true
+                    }
                 }
 
                 "vertical-align" -> when {
-                    value.contains("super") -> superScript = true
-                    value.contains("sub") -> subScript = true
+                    value == "inherit" -> {
+                        superScript = parent?.superScript ?: false
+                        subScript = parent?.subScript ?: false
+                    }
+                    value == "baseline" || value == "middle" || value == "top" ||
+                        value == "bottom" || value == "text-top" || value == "text-bottom" ||
+                        value in CSS_WIDE_KEYWORDS -> {
+                        superScript = false
+                        subScript = false
+                    }
+                    value.contains("super") -> {
+                        superScript = true
+                        subScript = false
+                    }
+                    value.contains("sub") -> {
+                        subScript = true
+                        superScript = false
+                    }
                 }
 
-                "list-style-type" -> listTypeKeyword(value)?.let { listStyleType = it }
+                "list-style-type" -> when (value) {
+                    "inherit", "unset" -> listStyleType = parent?.listStyleType
+                    "initial", "revert", "revert-layer" -> listStyleType = null
+                    else -> listTypeKeyword(value)?.let { listStyleType = it }
+                }
 
-                "list-style" -> value.split(whitespaceRegex)
-                    .firstNotNullOfOrNull { listTypeKeyword(it) }
-                    ?.let { listStyleType = it }
+                "list-style" -> when (value) {
+                    "inherit", "unset" -> listStyleType = parent?.listStyleType
+                    "initial", "revert", "revert-layer" -> listStyleType = null
+                    else -> value.split(whitespaceRegex)
+                        .firstNotNullOfOrNull { listTypeKeyword(it) }
+                        ?.let { listStyleType = it }
+                }
 
             }
         }
@@ -898,7 +999,14 @@ class CssResolver(
     }
 
 
-    private fun substituteVars(value: String, props: Map<String, String>, depth: Int = 0): String? {
+    private fun substituteVars(value: String, props: Map<String, String>, depth: Int = 0): String? =
+        substituteVarsWith(value, depth) { props[it] }
+
+    private fun substituteVarsWith(
+        value: String,
+        depth: Int = 0,
+        lookup: (String) -> String?,
+    ): String? {
         val start = value.indexOf("var(")
         if (start < 0) return value
         if (depth > 8) return null
@@ -919,9 +1027,9 @@ class CssResolver(
         }
         val name = (if (comma < 0) inner else inner.substring(0, comma)).trim().lowercase()
         val fallback = if (comma < 0) null else inner.substring(comma + 1).trim()
-        val replacement = props[name] ?: fallback ?: return null
+        val replacement = lookup(name) ?: fallback ?: return null
         val substituted = value.substring(0, start) + replacement + value.substring(close + 1)
-        return substituteVars(substituted, props, depth + 1)
+        return substituteVarsWith(substituted, depth + 1, lookup)
     }
 
 
@@ -940,7 +1048,8 @@ class CssResolver(
                 CssCalc.eval(value, CssCalc.Ctx(inherited, 1f, 1f / 16f, inherited / 100f))
                     ?.takeIf { it > 0f }
             } else {
-                val number = leadingNumber(value) ?: return null
+                val number = leadingNumber(value)?.takeIf { it.isFinite() && it >= 0f }
+                    ?: return null
                 when (unitOf(value)) {
                     "em" -> inherited * number
                     "rem" -> number
@@ -1095,7 +1204,7 @@ class CssResolver(
         ) {
             return
         }
-        val css = stripComments(sheetText)
+        val css = stripComments(sheetText.removePrefix("\uFEFF"))
         var index = 0
         while (index < css.length) {
             if (ruleCount >= MAX_RULES ||
@@ -1108,15 +1217,15 @@ class CssResolver(
 
 
             if (css[index] == '@') {
-                val semi = css.indexOf(';', index)
-                val brace = css.indexOf('{', index)
+                val semi = indexOfUnquoted(css, ';', index)
+                val brace = indexOfUnquoted(css, '{', index)
                 if (semi >= 0 && (brace < 0 || semi < brace)) {
                     index = semi + 1
                     continue
                 }
             }
 
-            val braceOpen = css.indexOf('{', index)
+            val braceOpen = indexOfUnquoted(css, '{', index)
             if (braceOpen < 0) break
             val selectorText = css.substring(index, braceOpen).trim()
 
@@ -1134,7 +1243,7 @@ class CssResolver(
                     }
                     index = bodyEnd + 1
                 } else if (selectorText.startsWith("@font-face", ignoreCase = true)) {
-                    val braceClose = css.indexOf('}', braceOpen)
+                    val braceClose = matchingBrace(css, braceOpen)
                     if (braceClose < 0) break
 
 
@@ -1157,7 +1266,7 @@ class CssResolver(
                 continue
             }
 
-            val braceClose = css.indexOf('}', braceOpen)
+            val braceClose = matchingBrace(css, braceOpen)
             if (braceClose < 0) break
             val declarations = parseDeclarations(
                 css.substring(braceOpen + 1, braceClose),
@@ -1209,32 +1318,17 @@ class CssResolver(
     }
 
 
-    private fun screenMediaApplies(raw: String): Boolean = raw.split(',').any { branch ->
-        var query = branch.trim().lowercase()
-        if (query.isEmpty()) return@any true
-        var negated = false
-        if (query.startsWith("only ")) query = query.removePrefix("only ").trimStart()
-        if (query.startsWith("not ")) {
-            negated = true
-            query = query.removePrefix("not ").trimStart()
-        }
-        val type = query.split(Regex("""\s+and\b"""), limit = 2).first().trim()
-            .takeUnless { it.startsWith("(") }
-            ?.substringBefore(' ')
-            .orEmpty()
-        val baseApplies = when (type) {
-            "", "all", "screen" -> true
-            "print", "speech", "aural", "braille", "embossed", "handheld",
-            "projection", "tty", "tv", "amzn-mobi", "amzn-kf8" -> false
-            else -> false
-        }
-        if (negated) !baseApplies else baseApplies
-    }
-
     private fun parseFontFace(declarations: Map<String, Declaration>, baseDir: String) {
         val family = declarations["font-family"]?.let { firstFamilyName(it.value) } ?: return
         val src = declarations["src"]?.value ?: return
-        val url = fontUrlRegex.find(src)?.groupValues?.get(1) ?: return
+        val urls = fontUrlRegex.findAll(src)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        val url = urls.firstOrNull { candidate ->
+            val clean = candidate.substringBefore('?').substringBefore('#').lowercase()
+            !clean.endsWith(".woff") && !clean.endsWith(".woff2") && !clean.endsWith(".eot")
+        } ?: urls.firstOrNull() ?: return
         val weight = declarations["font-weight"]?.value?.trim()?.lowercase()
         val style = declarations["font-style"]?.value?.trim()?.lowercase()
         val bold = weight == "bold" || (weight?.toIntOrNull() ?: 400) >= 600
@@ -1404,6 +1498,12 @@ class CssResolver(
                                             classLike++
                                         }
 
+                                        "root" -> {
+                                            if (isElement) return null
+                                            pseudos += PseudoClass.Root
+                                            classLike++
+                                        }
+
                                         else -> return null
                                     }
                                     i = end
@@ -1464,15 +1564,36 @@ class CssResolver(
     )
 
 
+    private fun hasUnnestedWhitespace(text: String): Boolean {
+        var parenDepth = 0
+        var bracketDepth = 0
+        var quote: Char? = null
+        for (i in text.indices) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == quote && !isEscaped(text, i)) quote = null
+            } else when (c) {
+                '\'', '"' -> quote = c
+                '(' -> parenDepth++
+                ')' -> if (parenDepth > 0) parenDepth--
+                '[' -> bracketDepth++
+                ']' -> if (bracketDepth > 0) bracketDepth--
+                else -> if (c.isWhitespace() && parenDepth == 0 && bracketDepth == 0) return true
+            }
+        }
+        return false
+    }
+
     private fun parseInnerCompound(argument: String): InnerCompound? {
         val text = argument.trim()
-        if (text.isEmpty() || text.length > MAX_SELECTOR_CHARS || text.any { it.isWhitespace() }) {
+        if (text.isEmpty() || text.length > MAX_SELECTOR_CHARS || hasUnnestedWhitespace(text)) {
             return null
         }
         var tag: String? = null
         var id: String? = null
         val classes = mutableListOf<String>()
         val attrs = mutableListOf<AttrSelector>()
+        val pseudos = mutableListOf<PseudoClass>()
         var ids = 0
         var classLike = 0
         var tags = 0
@@ -1508,10 +1629,61 @@ class CssResolver(
                     i = close + 1
                 }
 
-                ':' -> return null
+                ':' -> {
+                    if (i + 1 < text.length && text[i + 1] == ':') return null
+                    val start = i + 1
+                    val end = readIdent(text, start)
+                    if (end == start) return null
+                    val name = text.substring(start, end).lowercase()
+                    if (end < text.length && text[end] == '(') {
+                        val close = matchingParen(text, end)
+                        if (close < 0) return null
+                        val arg = text.substring(end + 1, close).trim()
+                        when (name) {
+                            "nth-child", "nth-of-type" -> {
+                                val nth = parseNth(arg) ?: return null
+                                pseudos += PseudoClass.Nth(
+                                    nth.first,
+                                    nth.second,
+                                    ofType = name == "nth-of-type",
+                                )
+                                classLike++
+                            }
+                            else -> return null
+                        }
+                        i = close + 1
+                    } else {
+                        when (name) {
+                            "first-child" -> {
+                                pseudos += PseudoClass.FirstChild
+                                classLike++
+                            }
+                            "last-child" -> {
+                                pseudos += PseudoClass.LastChild
+                                classLike++
+                            }
+                            "only-child" -> {
+                                pseudos += PseudoClass.OnlyChild
+                                classLike++
+                            }
+                            "first-of-type" -> {
+                                pseudos += PseudoClass.FirstOfType
+                                classLike++
+                            }
+                            "root" -> {
+                                pseudos += PseudoClass.Root
+                                classLike++
+                            }
+                            else -> return null
+                        }
+                        i = end
+                    }
+                }
 
                 else -> {
-                    if (tag != null || id != null || classes.isNotEmpty() || attrs.isNotEmpty()) {
+                    if (tag != null || id != null || classes.isNotEmpty() ||
+                        attrs.isNotEmpty() || pseudos.isNotEmpty()
+                    ) {
                         return null
                     }
                     val end = readIdent(text, i)
@@ -1522,9 +1694,11 @@ class CssResolver(
                 }
             }
         }
-        if (classes.size + attrs.size > MAX_SIMPLE_COMPONENTS) return null
-        if (tag == null && id == null && classes.isEmpty() && attrs.isEmpty()) return null
-        return InnerCompound(Simple(tag, id, classes, attrs, emptyList()), ids, classLike, tags)
+        if (classes.size + attrs.size + pseudos.size > MAX_SIMPLE_COMPONENTS) return null
+        if (tag == null && id == null && classes.isEmpty() && attrs.isEmpty() && pseudos.isEmpty()) {
+            return null
+        }
+        return InnerCompound(Simple(tag, id, classes, attrs, pseudos), ids, classLike, tags)
     }
 
 
@@ -1553,8 +1727,13 @@ class CssResolver(
 
     private fun matchingParen(text: String, open: Int): Int {
         var depth = 0
+        var quote: Char? = null
         for (i in open until text.length) {
-            when (text[i]) {
+            val ch = text[i]
+            if (quote != null) {
+                if (ch == quote && !isEscaped(text, i)) quote = null
+            } else when (ch) {
+                '\'', '"' -> quote = ch
                 '(' -> depth++
                 ')' -> {
                     depth--
@@ -1919,15 +2098,67 @@ class CssResolver(
         return backslashes % 2 == 1
     }
 
-    private fun stripComments(css: String): String =
-        commentRegex.replace(css, " ")
+    private fun stripComments(css: String): String {
+        val out = StringBuilder(css.length)
+        var quote: Char? = null
+        var i = 0
+        while (i < css.length) {
+            val ch = css[i]
+            if (quote != null) {
+                out.append(ch)
+                if (ch == quote && !isEscaped(css, i)) {
+                    quote = null
+                }
+                i++
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch
+                out.append(ch)
+                i++
+            } else if (ch == '/' && i + 1 < css.length && css[i + 1] == '*') {
+                val close = css.indexOf("*/", i + 2)
+                if (close < 0) break
+                out.append(' ')
+                i = close + 2
+            } else {
+                out.append(ch)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private fun indexOfUnquoted(text: String, target: Char, startIndex: Int = 0): Int {
+        var quote: Char? = null
+        var i = startIndex
+        while (i < text.length) {
+            val ch = text[i]
+            if (quote != null) {
+                if (ch == quote && !isEscaped(text, i)) {
+                    quote = null
+                }
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch
+            } else if (ch == target && !isEscaped(text, i)) {
+                return i
+            }
+            i++
+        }
+        return -1
+    }
 
     private fun matchingBrace(css: String, open: Int): Int {
         var depth = 0
+        var quote: Char? = null
         for (i in open until css.length) {
-            when (css[i]) {
-                '{' -> depth++
-                '}' -> {
+            val ch = css[i]
+            if (quote != null) {
+                if (ch == quote && !isEscaped(css, i)) {
+                    quote = null
+                }
+            } else when (ch) {
+                '\'', '"' -> quote = ch
+                '{' -> if (!isEscaped(css, i)) depth++
+                '}' -> if (!isEscaped(css, i)) {
                     depth--
                     if (depth == 0) return i
                 }
@@ -1936,7 +2167,7 @@ class CssResolver(
         return -1
     }
 
-    private companion object {
+    internal companion object {
         const val BLACK_ARGB: Int = -0x1000000
         const val MAX_GROUP_RULE_DEPTH = 64
         const val MAX_RULES = 16_384
@@ -1972,8 +2203,97 @@ class CssResolver(
         val BLOCK_LEVEL_DISPLAY_VALUES = setOf(
             "block", "flow-root", "flex", "grid", "list-item", "table",
         )
-        val fontUrlRegex = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""")
+        val fontUrlRegex = Regex("""(?i)url\(\s*['"]?([^'")]+?)['"]?\s*\)""")
         val caseFlagRegex = Regex("""^(['"].*['"])\s+[iIsS]$""")
         val nthRegex = Regex("""^([+-]?\d*)n([+-]\d+)?$""")
+        private const val ASSUMED_MEDIA_VIEWPORT_WIDTH_PX = 400f
+        private val mediaFeatureRegex = Regex("""\(([^()]+)\)""")
+        private val mediaLengthRegex = Regex("""^(\d+(?:\.\d+)?|\.\d+)(px|em|rem|pt|in|cm|mm)$""")
+
+        private fun mediaLengthPx(raw: String): Float? {
+            val match = mediaLengthRegex.matchEntire(raw.trim().lowercase()) ?: return null
+            val number = match.groupValues[1].toFloatOrNull() ?: return null
+            return when (match.groupValues[2]) {
+                "px" -> number
+                "em", "rem" -> number * 16f
+                "pt" -> number * (4f / 3f)
+                "in" -> number * 96f
+                "cm" -> number * (96f / 2.54f)
+                "mm" -> number * (96f / 25.4f)
+                else -> null
+            }
+        }
+
+        private fun mediaFeatureApplies(rawFeature: String): Boolean {
+            val colon = rawFeature.indexOf(':')
+            if (colon < 0) {
+                return when (rawFeature.trim().lowercase()) {
+                    "color" -> true
+                    "monochrome" -> false
+                    else -> false
+                }
+            }
+            val name = rawFeature.substring(0, colon).trim().lowercase()
+            val value = rawFeature.substring(colon + 1).trim().lowercase()
+            return when (name) {
+                "prefers-color-scheme" -> when (value) {
+                    "light" -> true
+                    "dark" -> false
+                    else -> false
+                }
+                "color", "min-color" -> (value.toIntOrNull() ?: -1) > 0
+                "monochrome" -> value.toIntOrNull() == 0
+                "min-width", "min-device-width" ->
+                    mediaLengthPx(value)?.let { it <= ASSUMED_MEDIA_VIEWPORT_WIDTH_PX } ?: false
+                "max-width", "max-device-width" ->
+                    mediaLengthPx(value)?.let { it >= ASSUMED_MEDIA_VIEWPORT_WIDTH_PX } ?: false
+                "orientation" -> when (value) {
+                    "portrait" -> true
+                    "landscape" -> false
+                    else -> false
+                }
+                "inverted-colors" -> when (value) {
+                    "none" -> true
+                    "inverted" -> false
+                    else -> false
+                }
+                "hover" -> when (value) {
+                    "none" -> true
+                    "hover" -> false
+                    else -> false
+                }
+                "pointer" -> when (value) {
+                    "coarse" -> true
+                    "fine" -> false
+                    else -> false
+                }
+                else -> false
+            }
+        }
+
+        internal fun screenMediaApplies(raw: String): Boolean = raw.split(',').any { branch ->
+            var query = branch.trim().lowercase()
+            if (query.isEmpty()) return@any true
+            var negated = false
+            if (query.startsWith("only ")) query = query.removePrefix("only ").trimStart()
+            if (query.startsWith("not ")) {
+                negated = true
+                query = query.removePrefix("not ").trimStart()
+            }
+            val type = query.split(Regex("""\s+and\b"""), limit = 2).first().trim()
+                .takeUnless { it.startsWith("(") }
+                ?.substringBefore(' ')
+                .orEmpty()
+            val baseApplies = when (type) {
+                "", "all", "screen" -> true
+                else -> false
+            }
+            val features = mediaFeatureRegex.findAll(query)
+                .map { it.groupValues[1] }
+                .toList()
+            val featuresApply = features.all(::mediaFeatureApplies)
+            val combined = baseApplies && featuresApply
+            if (negated) !combined else combined
+        }
     }
 }

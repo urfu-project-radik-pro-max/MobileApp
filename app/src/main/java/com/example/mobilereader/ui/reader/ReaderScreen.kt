@@ -1975,7 +1975,7 @@ private fun PagedReader(
             }
 
             val shownPage = pagerState.currentPage
-            if (shownPage < realPageCount) {
+            if (settings.showPageCount && shownPage < realPageCount) {
                 val footerText = if (settings.showChapterPagesLeft) {
                     val left = chapterLastPage[shownPage] - shownPage
                     if (left == 0) {
@@ -2044,10 +2044,26 @@ private fun PageView(
             ),
     ) {
         page.parts.forEach { part ->
+            val applyTopPadding = when (part.element) {
+                is ContentElement.Paragraph, is ContentElement.Heading -> part.isParagraphStart
+                is ContentElement.Table -> part.rowStart <= 0
+                else -> true
+            }
+            val applyBottomPadding = when (val element = part.element) {
+                is ContentElement.Paragraph ->
+                    part.text == null || part.charEnd < 0 || part.charEnd >= element.text.length
+                is ContentElement.Heading ->
+                    part.text == null || part.charEnd < 0 || part.charEnd >= element.styledText.length
+                is ContentElement.Table ->
+                    part.rowEnd < 0 || part.rowEnd >= element.rows.size
+                else -> true
+            }
             RenderPart(
                 element = part.element,
                 textOverride = part.text,
                 isParagraphStart = part.isParagraphStart,
+                applyTopPadding = applyTopPadding,
+                applyBottomPadding = applyBottomPadding,
                 imageHeightPx = part.imageHeightPx,
                 imageWidthPx = part.imageWidthPx,
                 settings = settings,
@@ -2259,8 +2275,12 @@ private fun RenderPart(
     tableRowStart: Int = -1,
     tableRowEnd: Int = -1,
     tableHeaderRepeated: Boolean = false,
+    applyTopPadding: Boolean = true,
+    applyBottomPadding: Boolean = true,
 ) {
     val (topPadding, bottomPadding) = ReaderMetrics.verticalPaddings(element, fontSize)
+    val effectiveTopPadding = if (applyTopPadding) topPadding else 0.dp
+    val effectiveBottomPadding = if (applyBottomPadding) bottomPadding else 0.dp
     val density = LocalDensity.current
     val contentWidthPx = with(density) { contentWidth.roundToPx() }
     val (startInset, endInset) = ReaderMetrics.horizontalInsets(element, contentWidth, fontSize)
@@ -2325,8 +2345,8 @@ private fun RenderPart(
                         modifier = Modifier
                             .absolutePadding(
                                 left = leftPadding,
-                                top = topPadding,
-                                bottom = bottomPadding,
+                                top = effectiveTopPadding,
+                                bottom = effectiveBottomPadding,
                             )
                             .width(textWidth)
                             .readerHighlights(fragment, highlights),
@@ -2437,8 +2457,8 @@ private fun RenderPart(
                         itemIndex = itemIndex,
                         modifier = Modifier.absolutePadding(
                             left = horizontalPadding,
-                            top = topPadding,
-                            bottom = bottomPadding,
+                            top = effectiveTopPadding,
+                            bottom = effectiveBottomPadding,
                         ),
                     )
                 }

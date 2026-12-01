@@ -11,12 +11,21 @@ import java.security.MessageDigest
 
 internal fun ReaderState.Ready.savedPosition(flatIndex: Int, charOffset: Int): BookTextPosition? {
     val item = items.getOrNull(flatIndex) ?: return null
+    val text = SelectionText.elementText(item.element)
+    if (charOffset < 0 || charOffset > (text?.length ?: 0)) return null
+    val firstChapterStart = chapterStarts.firstOrNull() ?: 0
+    if (flatIndex < firstChapterStart) {
+        return BookTextPosition(
+            chapterIndex = -1,
+            elementIndex = flatIndex,
+            charOffset = charOffset,
+            elementFingerprint = elementFingerprint(item.element),
+        )
+    }
     val chapterIndex = chapterAt(flatIndex)
     val chapterStart = chapterStarts.getOrNull(chapterIndex) ?: return null
     val elementIndex = flatIndex - chapterStart
     if (elementIndex < 0) return null
-    val text = SelectionText.elementText(item.element)
-    if (charOffset < 0 || charOffset > (text?.length ?: 0)) return null
     return BookTextPosition(
         chapterIndex = chapterIndex,
         elementIndex = elementIndex,
@@ -27,11 +36,18 @@ internal fun ReaderState.Ready.savedPosition(flatIndex: Int, charOffset: Int): B
 
 internal fun ReaderState.Ready.resolvePosition(position: BookTextPosition?): BookAnchor? {
     position ?: return null
-    val chapterStart = chapterStarts.getOrNull(position.chapterIndex) ?: return null
-    val chapterEnd = chapterStarts.getOrNull(position.chapterIndex + 1) ?: items.size
-    val flatIndex = chapterStart + position.elementIndex
-    if (flatIndex !in chapterStart until chapterEnd) return null
-    val element = items[flatIndex].element
+    val flatIndex = if (position.chapterIndex == -1) {
+        val firstChapterStart = chapterStarts.firstOrNull() ?: 0
+        if (position.elementIndex !in 0 until firstChapterStart) return null
+        position.elementIndex
+    } else {
+        val chapterStart = chapterStarts.getOrNull(position.chapterIndex) ?: return null
+        val chapterEnd = chapterStarts.getOrNull(position.chapterIndex + 1) ?: items.size
+        val index = chapterStart + position.elementIndex
+        if (index !in chapterStart until chapterEnd) return null
+        index
+    }
+    val element = items.getOrNull(flatIndex)?.element ?: return null
     val textLength = SelectionText.elementText(element)?.length ?: 0
     if (position.charOffset !in 0..textLength) return null
     if (elementFingerprint(element) != position.elementFingerprint) return null

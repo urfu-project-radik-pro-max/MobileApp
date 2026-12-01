@@ -156,4 +156,32 @@ class PaginationCacheTest {
         assertNotNull(PaginationCache.load(file, "layout", narrow))
         assertNull(PaginationCache.load(file, "layout", wide))
     }
+
+    @Test
+    fun `table with empty rows hits pagination cache`() {
+        val table = ContentElement.Table(rows = listOf(TableRow(cells = emptyList(), isHeader = false)))
+        val layout = TableLayout(
+            grid = TableGrid.build(table.rows),
+            colWidthsPx = intArrayOf(120),
+            rowHeightsPx = intArrayOf(0),
+            fontScale = 1f,
+        )
+        val items = listOf(ReaderItem(0, table))
+        val file = temporaryFolder.newFile("empty-row-table.json")
+        PaginationCache.save(
+            file,
+            "layout",
+            items,
+            listOf(
+                BookPage(
+                    parts = listOf(PagePart(0, table, rowStart = 0, rowEnd = 1, tableLayout = layout)),
+                    firstItemIndex = 0,
+                ),
+            ),
+        )
+
+        val restored = PaginationCache.load(file, "layout", items)
+        assertNotNull(restored)
+        assertEquals(120, restored!!.single().parts.single().tableLayout!!.colWidthsPx.single())
+    }
 }

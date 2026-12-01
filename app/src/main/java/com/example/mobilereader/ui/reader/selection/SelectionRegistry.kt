@@ -205,23 +205,12 @@ class SelectionController {
         val space = liveSpace() ?: return null
         val anchor = if (edge == SelectionEdge.START) current.start else current.end
 
-
-        var fragment: TextFragment? = null
-        var best = Int.MAX_VALUE
-        for (candidate in fragments) {
-            if (candidate.layout == null || !candidate.holds(anchor)) continue
-            if (rectOf(space, candidate).isEmpty) continue
-            val score = if (edge == SelectionEdge.END) {
-                anchor.charOffset - candidate.charStart
-            } else {
-                candidate.charStart + candidate.length - anchor.charOffset
-            }
-            if (score < best || (score == best && candidate.epoch > (fragment?.epoch ?: -1))) {
-                best = score
-                fragment = candidate
-            }
+        val visible = fragments.filter { candidate ->
+            candidate.layout != null &&
+                candidate.holds(anchor) &&
+                !rectOf(space, candidate).isEmpty
         }
-        if (fragment == null) return null
+        val fragment = pickCaretFragment(visible, anchor, edge) ?: return null
         val coords = fragment.coords ?: return null
         val layout = fragment.layout ?: return null
         val local = (anchor.charOffset - fragment.charStart).coerceIn(0, fragment.length)
@@ -315,6 +304,28 @@ private fun Rect.expandToInclude(other: Rect) = Rect(
     right = maxOf(right, other.right),
     bottom = maxOf(bottom, other.bottom),
 )
+
+internal fun pickCaretFragment(
+    candidates: List<TextFragment>,
+    anchor: BookAnchor,
+    edge: SelectionEdge,
+): TextFragment? {
+    var fragment: TextFragment? = null
+    var best = -1
+    for (candidate in candidates) {
+        if (!candidate.holds(anchor)) continue
+        val score = if (edge == SelectionEdge.END) {
+            anchor.charOffset - candidate.charStart
+        } else {
+            candidate.charStart + candidate.length - anchor.charOffset
+        }
+        if (score > best || (score == best && candidate.epoch > (fragment?.epoch ?: -1))) {
+            best = score
+            fragment = candidate
+        }
+    }
+    return fragment
+}
 
 
 @Stable

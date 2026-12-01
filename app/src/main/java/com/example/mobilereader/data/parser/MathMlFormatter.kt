@@ -365,7 +365,8 @@ internal class MathMlFormatter(
             return
         }
         val width = element.attr("width").trim().lowercase()
-        if (width.startsWith("0") || width.startsWith("-")) return
+        val numeric = SPACE_NUMBER_REGEX.find(width)?.value?.toFloatOrNull()
+        if (width.startsWith("-") || (numeric != null && numeric <= 0f)) return
         out.text(" ")
     }
 
@@ -637,6 +638,7 @@ internal class MathMlFormatter(
             "∧", "∨", "⊕", "⊗", "→", "←", "↔", "⇒", "⇐", "⇔", ":=",
         )
         val PADDED_OPERATOR_CHARS = setOf('=', '<', '>', '+', '−', '±', '×', '÷')
+        val SPACE_NUMBER_REGEX = Regex("""^[+-]?(?:\d+(?:\.\d+)?|\.\d+)""")
 
         val NAMED_COLORS = mapOf(
             "black" to Color.Black,

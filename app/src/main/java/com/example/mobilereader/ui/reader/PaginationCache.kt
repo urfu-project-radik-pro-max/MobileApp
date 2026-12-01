@@ -139,7 +139,7 @@ object PaginationCache {
                             val rowHeights = part.rowH ?: return null
                             if (rowHeights.size != table.rows.size) return null
                             val grid = TableGrid.build(table.rows)
-                            if (grid.columnCount != cols.size) return null
+                            if (grid.columnCount.coerceAtLeast(1) != cols.size) return null
                             return@map PagePart(
                                 itemIndex = part.item,
                                 element = element,
@@ -152,8 +152,8 @@ object PaginationCache {
                                     part.tScale,
                                 ),
                                 headerRepeated = part.hdr,
-                                charStart = part.rowS,
-                                charEnd = part.rowE,
+                                charStart = table.rowCharStart(part.rowS),
+                                charEnd = table.rowCharStart(part.rowE),
                                 allowsVerticalScroll = part.vScroll,
                             )
                         }
