@@ -1,3 +1,4 @@
+# Android
 *.iml
 .gradle/
 .idea/
@@ -6,3 +7,17 @@ local.properties
 /build/
 /app/build/
 *.apk
+
+# Backend - секреты и окружение
+backend/.env
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Backend - сгенерированный bundle (собирается автоматически)
+backend/certs/ca_bundle.pem
+
+# Отчёты (генерируются скриптом)
+backend/report.md
