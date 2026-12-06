@@ -33,6 +33,7 @@ import com.example.mobilereader.ui.reader.ReaderScreen
 import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.isDark
 import kotlinx.coroutines.launch
+import com.example.mobilereader.ui.hints.OnboardingHost
 
 enum class VolumeKeyPhase {
     PRESS,
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
                 appSettings.theme,
                 appSettings.dynamicColor
             ) {
+		OnboardingHost()
                 val colorScheme = MaterialTheme.colorScheme
                 SideEffect {
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
