@@ -1,6 +1,6 @@
 # Verification Matrix Report — MobileReader Backend
 
-**Date:** 2026-12-06 22:30:45
+**Date:** 2026-12-07 01:17:19
 **Adapter:** GigaChat-2 (native SDK)
 **Key:** `MDFhMTc0MzktYzU...Y2FjYg==`
 **Test cases:** 3 languages x 2 repeats = 6 runs
@@ -10,28 +10,28 @@
 | Metric | Value |
 |---|---|
 | Total runs | 6 |
-| OK (>=3/4 fields) | 6 (100%) |
-| PARTIAL (1-2/4) | 0 |
+| OK (>=3/4 fields) | 5 (83%) |
+| PARTIAL (1-2/4) | 1 |
 | FAIL | 0 |
-| Avg response time | 903 ms |
+| Avg response time | 921 ms |
 | **Verdict** | **Backend ready for use** |
 
 ## Detailed Results
 
 | # | Key | Language | Repeat | Phrase | Status | Quality | Time | Translation (start) |
 |---|---|---|---|---|---|---|---|---|
-| 1 | key-1 | EN | 1 | the rubber meets the road | OK | 4/4 | 1936 ms | Когда резина встречается с дорогой; когда дело дох |
-| 2 | key-1 | EN | 2 | the rubber meets the road | OK | 4/4 | 643 ms | когда резина встречается с дорогой |
-| 3 | key-1 | RU | 1 | бить баклуши | OK | 4/4 | 750 ms | бить баклуши — заниматься бесполезным делом, безде |
-| 4 | key-1 | RU | 2 | бить баклуши | OK | 4/4 | 758 ms | бить баклуши — заниматься бесполезным делом, безде |
-| 5 | key-1 | DE | 1 | die Daumen drücken | OK | 4/4 | 726 ms | Жать тебе пальцы (пожелать удачи) |
-| 6 | key-1 | DE | 2 | die Daumen drücken | OK | 4/4 | 609 ms | давить / нажимать пальцы |
+| 1 | key-1 | EN | 1 | the rubber meets the road | OK | 4/4 | 1152 ms | Когда резина встречается с дорогой. |
+| 2 | key-1 | EN | 2 | the rubber meets the road | OK | 4/4 | 812 ms | Когда резина встречается с дорогой. |
+| 3 | key-1 | RU | 1 | бить баклуши | OK | 4/4 | 973 ms | to knock out sticks of wood (an old craft) |
+| 4 | key-1 | RU | 2 | бить баклуши | OK | 4/4 | 847 ms | to knock out sticks of wood |
+| 5 | key-1 | DE | 1 | die Daumen drücken | PARTIAL | 1/4 | 825 ms | Ошибка формата |
+| 6 | key-1 | DE | 2 | die Daumen drücken | OK | 4/4 | 917 ms | Мы держим за тебя пальцы. |
 
 ## Conclusions
 
 1. **Stability:** Stable across all three languages
 2. **Performance:** Acceptable (<3s)
-3. **Response quality:** All 4 fields populated
+3. **Response quality:** Some responses incomplete
 
 ## How to re-run
 
