@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.mobilereader.BuildConfig
 import com.example.mobilereader.data.AppSettings
 import com.example.mobilereader.ui.reader.ReaderScreen
 import com.example.mobilereader.ui.theme.MobileReaderTheme
@@ -64,6 +65,17 @@ class MainActivity : ComponentActivity() {
             ?: readerApplication.bookRepository.books.value.maxByOrNull {
                 it.lastOpenedAtMillis ?: it.addedAtMillis
             }?.id
+
+        // >>> NEW: seed адреса бэкенда для debug-сборки (LAN-демо) <<<
+        if (BuildConfig.DEBUG) {
+            lifecycleScope.launch {
+                readerApplication.settingsRepository.updateTranslationSettings {
+                    it.copy(serverAddress = "http://192.168.1.46:8000/api/contextual-translation")
+                }
+            }
+        }
+        // >>> END NEW <<<
+
         setContent {
             val appSettings by readerApplication.settingsRepository.appSettings
                 .collectAsStateWithLifecycle(initialValue = AppSettings())
