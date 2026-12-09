@@ -141,6 +141,17 @@ internal object ReaderGestureSettingsStore {
     }
 }
 
+internal object ReaderTutorialSettingsStore {
+    private val readerTutorialPending = booleanPreferencesKey("readerTutorialPending")
+
+    fun readPending(preferences: Preferences): Boolean =
+        preferences[readerTutorialPending] ?: true
+
+    fun writePending(preferences: MutablePreferences, pending: Boolean) {
+        preferences[readerTutorialPending] = pending
+    }
+}
+
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
@@ -188,6 +199,15 @@ class SettingsRepository(private val context: Context) {
                 serverAddress = preferences[Keys.translationServerAddress] ?: defaultTranslationServerAddress,
             )
         }
+
+    val readerTutorialPending: Flow<Boolean> =
+        safeData.map(ReaderTutorialSettingsStore::readPending)
+
+    suspend fun setReaderTutorialPending(pending: Boolean) {
+        context.settingsDataStore.edit { preferences ->
+            ReaderTutorialSettingsStore.writePending(preferences, pending)
+        }
+    }
 
     suspend fun updateTranslationSettings(transform: (TranslationSettings) -> TranslationSettings) {
         context.settingsDataStore.edit { preferences ->

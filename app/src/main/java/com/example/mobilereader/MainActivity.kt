@@ -149,6 +149,8 @@ class MainActivity : ComponentActivity() {
                         dynamicColor = bootDynamicColor,
                     ),
                 )
+            val readerTutorialPending by readerApplication.settingsRepository.readerTutorialPending
+                .collectAsStateWithLifecycle(initialValue = null)
             val deletingBookId by libraryActions.deletingBookId.collectAsStateWithLifecycle()
             val actionEvent by libraryActions.event.collectAsStateWithLifecycle()
             LaunchedEffect(actionEvent) {
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity() {
                             books = books,
                             openingProblem = openingProblem,
                             deletingBookId = deletingBookId,
+                            showTutorialHint = readerTutorialPending == true,
                             coverFileFor = bookRepository::coverFileFor,
                             onAddBook = ::pickBook,
                             onOpenBook = ::openStoredBook,

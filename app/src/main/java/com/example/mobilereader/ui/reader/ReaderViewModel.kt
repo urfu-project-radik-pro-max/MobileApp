@@ -155,6 +155,9 @@ class ReaderViewModel(
     val translationSettings: StateFlow<TranslationSettings> = settingsRepository.translationSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, TranslationSettings())
 
+    val readerTutorialPending: StateFlow<Boolean?> = settingsRepository.readerTutorialPending
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     private val mutableTranslationState = MutableStateFlow<ContextualTranslationState>(
         ContextualTranslationState.Idle,
     )
@@ -491,6 +494,10 @@ class ReaderViewModel(
 
     fun updateTranslationSettings(transform: (TranslationSettings) -> TranslationSettings) {
         viewModelScope.launch { settingsRepository.updateTranslationSettings(transform) }
+    }
+
+    fun completeReaderTutorial() {
+        viewModelScope.launch { settingsRepository.setReaderTutorialPending(false) }
     }
 
     fun requestContextualTranslation(selection: BookSelection) {

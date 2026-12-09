@@ -140,6 +140,7 @@ fun ReaderScreen(
             chromeVisible = chromeVisible,
             onToggleChrome = { chromeVisible = !chromeVisible },
             onShowChrome = { chromeVisible = true },
+            onHideChrome = { chromeVisible = false },
             onBack = onBack,
         )
     }
@@ -212,6 +213,7 @@ private fun ReaderContent(
     chromeVisible: Boolean,
     onToggleChrome: () -> Unit,
     onShowChrome: () -> Unit,
+    onHideChrome: () -> Unit,
     onBack: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -224,7 +226,21 @@ private fun ReaderContent(
     val liveBook by viewModel.book.collectAsStateWithLifecycle()
     val translationSettings by viewModel.translationSettings.collectAsStateWithLifecycle()
     val translationState by viewModel.translationState.collectAsStateWithLifecycle()
+    val readerTutorialPending by viewModel.readerTutorialPending.collectAsStateWithLifecycle()
     var translationSelection by remember { mutableStateOf<BookSelection?>(null) }
+
+    var tutorialStep by rememberSaveable(ready.book.id) {
+        mutableStateOf<ReaderTutorialStep?>(null)
+    }
+    var tutorialDismissedForVisit by rememberSaveable(ready.book.id) {
+        mutableStateOf(false)
+    }
+    var tutorialExampleVisible by rememberSaveable(ready.book.id) {
+        mutableStateOf(false)
+    }
+    var selectedSettingsCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    val bottomBarHeight = with(LocalDensity.current) { bottomBarHeightPx.toDp() }
 
     val panelFraction = remember { mutableFloatStateOf(0f) }
 
@@ -297,6 +313,50 @@ private fun ReaderContent(
     LaunchedEffect(returnTimeout) { viewModel.setReturnTimeoutMillis(returnTimeout) }
     val navigationBackAvailable = navigationReturnLocation != null
     val pagination by viewModel.pagination.collectAsStateWithLifecycle()
+    val paginationReady = pagination != null
+
+    LaunchedEffect(readerTutorialPending, tutorialStep, tutorialDismissedForVisit, paginationReady) {
+        if (ReaderTutorialController.shouldAutoStart(
+                tutorialPending = readerTutorialPending,
+                activeStep = tutorialStep,
+                dismissedForVisit = tutorialDismissedForVisit,
+                paginationReady = paginationReady,
+            )
+        ) {
+            tutorialStep = ReaderTutorialStep.BOTTOM_CONTROLS
+        }
+    }
+
+    LaunchedEffect(tutorialStep) {
+        val step = tutorialStep ?: return@LaunchedEffect
+        menuExpanded = false
+        searchVisible = false
+        selectedPanel = null
+        if (step != ReaderTutorialStep.CONTEXTUAL_TRANSLATION) {
+            selection.clear()
+            tutorialExampleVisible = false
+        }
+        step.settingsCategoryIndex?.let { categoryIndex ->
+            selectedSettingsCategoryIndex = categoryIndex
+        }
+        if (step.needsChromeVisible) {
+            onShowChrome()
+        } else {
+            onHideChrome()
+        }
+    }
+
+    fun exitTutorial(markCompleted: Boolean) {
+        tutorialStep = null
+        tutorialExampleVisible = false
+        tutorialDismissedForVisit = true
+        selection.clear()
+        closeBottomPanelSignal++
+        onHideChrome()
+        if (markCompleted) {
+            viewModel.completeReaderTutorial()
+        }
+    }
     val returnPageNumber = (navigationReturnLocation as? ReaderReturnLocation.Main)?.let { origin ->
         pagination?.takeIf { holder -> !holder.partial }?.pages?.let { pages ->
             ReaderNavigationPolicy.pageIndexForLocation(pages, origin)?.plus(1)
@@ -470,8 +530,10 @@ private fun ReaderContent(
             seekPosition = seekPosition,
             onSeekPositionConsumed = { seekPosition = null },
             onToggleChrome = {
-                onToggleChrome()
-                searchHighlight = null
+                if (tutorialStep == null) {
+                    onToggleChrome()
+                    searchHighlight = null
+                }
             },
             searchHighlight = searchHighlight,
             brightnessHandlers = brightnessController.handlers,
@@ -501,8 +563,12 @@ private fun ReaderContent(
                 val selected = selectedText()
                 val selectedRange = selection.selection
                 if (selected.isNotEmpty() && selectedRange != null) {
-                    translationSelection = selectedRange
-                    viewModel.requestContextualTranslation(selectedRange)
+                    if (tutorialStep == ReaderTutorialStep.CONTEXTUAL_TRANSLATION) {
+                        tutorialExampleVisible = true
+                    } else {
+                        translationSelection = selectedRange
+                        viewModel.requestContextualTranslation(selectedRange)
+                    }
                 }
                 selection.clear()
             },
@@ -612,6 +678,15 @@ private fun ReaderContent(
             onBack = onBack,
             onCloseSearch = { searchVisible = false },
             onClosePanel = { selectedPanel = null },
+            onOpenTutorial = {
+                menuExpanded = false
+                searchVisible = false
+                selectedPanel = null
+                selection.clear()
+                tutorialExampleVisible = false
+                tutorialStep = ReaderTutorialStep.BOTTOM_CONTROLS
+            },
+            highlighted = tutorialStep == ReaderTutorialStep.TOP_CONTROLS,
             panelFraction = { panelFraction.floatValue },
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -625,7 +700,7 @@ private fun ReaderContent(
             returnLabel = returnLabel,
             onReturn = ::navigateBackInBook,
             allowBackDismiss = !searchVisible && selectedPanel == null &&
-                !menuExpanded && linkedDocumentId == null,
+                !menuExpanded && linkedDocumentId == null && tutorialStep == null,
             colors = colors,
             panelFraction = panelFraction,
             ready = ready,
@@ -643,6 +718,13 @@ private fun ReaderContent(
             brightness = brightnessController.brightness,
             onBrightnessChange = brightnessController.onBrightnessChange,
             translationSettings = translationSettings,
+            selectedSettingsCategoryIndex = selectedSettingsCategoryIndex,
+            onSettingsCategorySelected = { selectedSettingsCategoryIndex = it },
+            tutorialPanelOpen = tutorialStep?.settingsPanelOpen,
+            highlighted = tutorialStep == ReaderTutorialStep.BOTTOM_CONTROLS ||
+                tutorialStep == ReaderTutorialStep.READING_SETTINGS ||
+                tutorialStep == ReaderTutorialStep.TRANSLATION_SETTINGS,
+            onBarHeightChanged = { bottomBarHeightPx = it },
             viewModel = viewModel,
             closeSignal = closeBottomPanelSignal,
             onSettingsOpen = {
@@ -651,11 +733,39 @@ private fun ReaderContent(
                 searchVisible = false
             },
         )
+
+        tutorialStep?.let { activeStep ->
+            BackHandler(enabled = !tutorialExampleVisible) {
+                exitTutorial(markCompleted = false)
+            }
+            if (paginationReady) {
+                ReaderTutorialCalloutOverlay(
+                    step = activeStep,
+                    colors = colors,
+                    topBarHeight = topBarHeight,
+                    bottomBarHeight = bottomBarHeight,
+                    onShowExample = {
+                        selection.clear()
+                        tutorialExampleVisible = true
+                    },
+                    onNext = {
+                        val nextStep = activeStep.next()
+                        if (nextStep != null) {
+                            tutorialStep = nextStep
+                        } else {
+                            exitTutorial(markCompleted = true)
+                        }
+                    },
+                    onSkip = { exitTutorial(markCompleted = true) },
+                    onDone = { exitTutorial(markCompleted = true) },
+                )
+            }
+        }
     }
 
     ReaderModalOverlays(
         ready = ready,
-        paginationReady = pagination != null,
+        paginationReady = paginationReady,
         settings = settings,
         appSettings = appSettings,
         colors = colors,
@@ -700,6 +810,8 @@ private fun ReaderContent(
             translationSelection = null
             viewModel.clearContextualTranslation()
         },
+        tutorialExampleVisible = tutorialExampleVisible,
+        onDismissTutorialExample = { tutorialExampleVisible = false },
     )
 }
 
@@ -1045,6 +1157,11 @@ private fun BoxScope.ReaderBottomChrome(
     brightness: Float?,
     onBrightnessChange: (Float?) -> Unit,
     translationSettings: TranslationSettings,
+    selectedSettingsCategoryIndex: Int,
+    onSettingsCategorySelected: (Int) -> Unit,
+    tutorialPanelOpen: Boolean?,
+    highlighted: Boolean,
+    onBarHeightChanged: (Int) -> Unit,
     viewModel: ReaderViewModel,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
@@ -1150,8 +1267,13 @@ private fun BoxScope.ReaderBottomChrome(
         onBrightnessChange = onBrightnessChange,
         translationSettings = translationSettings,
         onSaveTranslationSettings = { updated -> viewModel.updateTranslationSettings { updated } },
+        selectedSettingsCategoryIndex = selectedSettingsCategoryIndex,
+        onSettingsCategorySelected = onSettingsCategorySelected,
         closeSignal = closeSignal,
         onSettingsOpen = onSettingsOpen,
+        tutorialPanelOpen = tutorialPanelOpen,
+        highlighted = highlighted,
+        onBarHeightChanged = onBarHeightChanged,
         modifier = Modifier.align(Alignment.BottomCenter),
     )
 }
@@ -1182,6 +1304,8 @@ private fun ReaderModalOverlays(
     translationState: ContextualTranslationState,
     onRetryTranslation: (BookSelection) -> Unit,
     onDismissTranslation: () -> Unit,
+    tutorialExampleVisible: Boolean,
+    onDismissTutorialExample: () -> Unit,
 ) {
     if (!paginationReady) {
         Box(
@@ -1253,6 +1377,15 @@ private fun ReaderModalOverlays(
             state = translationState,
             onRetry = { onRetryTranslation(selectedRange) },
             onDismiss = onDismissTranslation,
+        )
+    }
+
+    if (tutorialExampleVisible) {
+        ContextualTranslationResultSheet(
+            state = tutorialPracticeTranslationState(),
+            onRetry = {},
+            onDismiss = onDismissTutorialExample,
+            exampleBadge = stringResource(R.string.reader_tutorial_example_badge),
         )
     }
 }

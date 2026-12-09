@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -287,6 +288,8 @@ internal fun ReaderTopBar(
     onBack: () -> Unit,
     onCloseSearch: () -> Unit,
     onClosePanel: () -> Unit = {},
+    onOpenTutorial: () -> Unit = {},
+    highlighted: Boolean = false,
     modifier: Modifier = Modifier,
     panelFraction: () -> Float = { 0f },
 ) {
@@ -308,6 +311,7 @@ internal fun ReaderTopBar(
             contentColor = colors.onChrome,
             shape = RoundedCornerShape(30.dp),
             shadowElevation = 4.dp,
+            border = if (highlighted) BorderStroke(2.dp, colors.accent) else null,
             modifier = Modifier
                 .graphicsLayer {
                     translationY = if (overlayVisible) 0f else -panelFraction() * size.height * 1.25f
@@ -470,6 +474,13 @@ internal fun ReaderTopBar(
                                         onSearch()
                                     },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.reader_tutorial_menu_item)) },
+                                    onClick = {
+                                        onMenuExpandedChange(false)
+                                        onOpenTutorial()
+                                    },
+                                )
                             }
                         }
                     }
@@ -532,8 +543,13 @@ internal fun ReaderBottomBar(
     onBrightnessChange: (Float?) -> Unit,
     translationSettings: TranslationSettings,
     onSaveTranslationSettings: (TranslationSettings) -> Unit,
+    selectedSettingsCategoryIndex: Int,
+    onSettingsCategorySelected: (Int) -> Unit,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
+    tutorialPanelOpen: Boolean? = null,
+    highlighted: Boolean = false,
+    onBarHeightChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -563,7 +579,6 @@ internal fun ReaderBottomBar(
     val showReturnAffordance by remember(panelMotion, density) {
         derivedStateOf { !panelMotion.isOpen && panelMotion.height.value <= with(density) { 12.dp.toPx() } }
     }
-    var selectedSettingsCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
 
     fun settlePanel(targetPx: Float) = panelMotion.animateTo(targetPx)
 
@@ -612,6 +627,14 @@ internal fun ReaderBottomBar(
         }
     }
 
+    LaunchedEffect(tutorialPanelOpen, halfPx) {
+        when (tutorialPanelOpen) {
+            true -> panelMotion.animateTo(halfPx)
+            false -> panelMotion.animateTo(0f)
+            null -> Unit
+        }
+    }
+
     LaunchedEffect(halfPx) {
         snapshotFlow { (panelHeight.value / halfPx).coerceIn(0f, 1f) }
             .collect { panelFraction.floatValue = it }
@@ -625,6 +648,7 @@ internal fun ReaderBottomBar(
     ) {
         Column(
             modifier = Modifier
+                .onSizeChanged { onBarHeightChanged(it.height) }
                 .padding(
                     WindowInsets.systemBarsIgnoringVisibility.only(
                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
@@ -648,6 +672,7 @@ internal fun ReaderBottomBar(
                 contentColor = colors.onChrome,
                 shape = RoundedCornerShape(30.dp),
                 shadowElevation = 4.dp,
+                border = if (highlighted) BorderStroke(2.dp, colors.accent) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .onSizeChanged { size ->
@@ -687,7 +712,7 @@ internal fun ReaderBottomBar(
                         }) {
                             ReaderSettingsControls(
                                     selectedCategoryIndex = selectedSettingsCategoryIndex,
-                                    onCategorySelected = { selectedSettingsCategoryIndex = it },
+                                    onCategorySelected = onSettingsCategorySelected,
                                     settings = settings,
                                     appSettings = appSettings,
                                     colors = colors,
