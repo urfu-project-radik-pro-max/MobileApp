@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.InvertColors
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Translate
@@ -120,6 +121,11 @@ import com.example.mobilereader.data.model.Bookmark as SavedBookmark
 import com.example.mobilereader.data.model.Quote
 import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.TranslationSettings
+import com.example.mobilereader.ui.AppLanguageDialog
+import com.example.mobilereader.ui.applyAppLanguage
+import com.example.mobilereader.ui.displayLabel
+import com.example.mobilereader.ui.rememberCurrentAppLanguage
+import java.text.NumberFormat
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -186,6 +192,8 @@ private fun ContentsTab(
     }
     val haptics = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
+    val locale = LocalConfiguration.current.locales[0]
+    val integerFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
 
     LazyColumn(
         contentPadding = PaddingValues(8.dp),
@@ -250,7 +258,7 @@ private fun ContentsTab(
                 if (page != null) {
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "${page + 1}",
+                        text = integerFormat.format(page + 1),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
                     )
@@ -449,7 +457,7 @@ private fun QuotesTab(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "“${quote.text}”",
+                        text = stringResource(R.string.reader_quoted_text, quote.text),
                         style = MaterialTheme.typography.bodyMedium,
                         fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                         color = if (available) {
@@ -868,13 +876,62 @@ private fun ReaderSettingsCategoryContent(
                     )
                 }
 
+                val locale = LocalConfiguration.current.locales[0]
+                var languageDialogOpen by rememberSaveable { mutableStateOf(false) }
+                val currentLanguage = rememberCurrentAppLanguage()
+                if (languageDialogOpen) {
+                    AppLanguageDialog(
+                        selected = currentLanguage,
+                        onSelect = { selected ->
+                            languageDialogOpen = false
+                            applyAppLanguage(selected)
+                        },
+                        onDismiss = { languageDialogOpen = false },
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                SettingsGroup(colors) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 64.dp)
+                            .clickable(role = Role.Button) { languageDialogOpen = true }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = null,
+                            tint = colors.onChrome,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_language),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.onChrome,
+                            )
+                            Text(
+                                text = currentLanguage.displayLabel(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.secondaryText,
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(20.dp))
                 Row {
                     Column(Modifier.weight(1f)) {
                         PanelSectionLabel(stringResource(R.string.reader_line_height), colors)
                         StepperGroup(
-                            value = "×%.1f".format(settings.lineHeight),
+                            value = String.format(locale, "×%.1f", settings.lineHeight),
                             colors = colors,
+                            decreaseDescription = stringResource(R.string.reader_decrease_line_height),
+                            increaseDescription = stringResource(R.string.reader_increase_line_height),
                             onDecrease = {
                                 onUpdate {
                                     it.copy(
@@ -918,6 +975,8 @@ private fun ReaderSettingsCategoryContent(
                                 settings.fontSizeSp.roundToInt(),
                             ),
                             colors = colors,
+                            decreaseDescription = stringResource(R.string.reader_decrease_font_size),
+                            increaseDescription = stringResource(R.string.reader_increase_font_size),
                             onDecrease = {
                                 onUpdate { it.copy(fontSizeSp = (it.fontSizeSp - 1f).coerceAtLeast(12f)) }
                             },
@@ -930,6 +989,7 @@ private fun ReaderSettingsCategoryContent(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.accent,
+                                    modifier = Modifier.clearAndSetSemantics {},
                                 )
                             },
                             increase = {
@@ -938,6 +998,7 @@ private fun ReaderSettingsCategoryContent(
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.accent,
+                                    modifier = Modifier.clearAndSetSemantics {},
                                 )
                             },
                         )
@@ -1073,6 +1134,8 @@ private fun ReaderSettingsCategoryContent(
 private fun StepperGroup(
     value: String,
     colors: ReaderColors,
+    decreaseDescription: String,
+    increaseDescription: String,
     onDecrease: () -> Unit,
     onIncrease: () -> Unit,
     decrease: @Composable () -> Unit,
@@ -1093,7 +1156,8 @@ private fun StepperGroup(
                 .size(width = 46.dp, height = 42.dp)
                 .clip(RoundedCornerShape(15.dp))
                 .background(colors.onChrome.copy(alpha = 0.08f))
-                .clickable {
+                .semantics { contentDescription = decreaseDescription }
+                .clickable(role = Role.Button) {
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                     onDecrease()
                 },
@@ -1112,7 +1176,8 @@ private fun StepperGroup(
                 .size(width = 46.dp, height = 42.dp)
                 .clip(RoundedCornerShape(15.dp))
                 .background(colors.onChrome.copy(alpha = 0.08f))
-                .clickable {
+                .semantics { contentDescription = increaseDescription }
+                .clickable(role = Role.Button) {
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                     onIncrease()
                 },
@@ -1135,10 +1200,11 @@ private fun MarginStepControl(
     val selectedIndex = options.indexOf(selected)
     val label = stringResource(R.string.reader_section_margins)
     val value = stringResource(R.string.reader_margin_dp, selected.dp)
+    val locale = LocalConfiguration.current.locales[0]
     val currentOnSelect = rememberUpdatedState(onSelect)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = label.uppercase(),
+            text = label.uppercase(locale),
             style = MaterialTheme.typography.labelSmall,
             color = colors.secondaryText,
             letterSpacing = 1.2.sp,
@@ -1276,10 +1342,19 @@ private fun SettingSlider(
 ) {
     val currentOnChange by rememberUpdatedState(onChange)
     val shown = value.coerceIn(0f, 1f)
+    val brightnessLabel = stringResource(R.string.reader_brightness)
 
     Box(
         modifier = modifier
             .height(28.dp)
+            .semantics {
+                contentDescription = brightnessLabel
+                progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+                setProgress { requested ->
+                    currentOnChange(requested.coerceIn(0f, 1f))
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     currentOnChange((offset.x / size.width).coerceIn(0f, 1f))
@@ -1324,8 +1399,9 @@ private fun PanelSectionLabel(
     text: String,
     colors: ReaderColors,
 ) {
+    val locale = LocalConfiguration.current.locales[0]
     Text(
-        text = text.uppercase(),
+        text = text.uppercase(locale),
         style = MaterialTheme.typography.labelSmall,
         color = colors.secondaryText,
         letterSpacing = 1.2.sp,

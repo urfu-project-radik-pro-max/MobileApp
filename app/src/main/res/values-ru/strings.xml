@@ -2,6 +2,13 @@
 <resources>
     <string name="app_name">MobileReader</string>
     <string name="library_title">Моя библиотека</string>
+    <string name="library_settings">Настройки</string>
+    <string name="library_untitled_epub">EPUB без названия</string>
+    <string name="settings_language">Язык</string>
+    <string name="language_dialog_title">Язык</string>
+    <string name="language_system_default">Как в системе</string>
+    <string name="language_russian">Русский</string>
+    <string name="language_english">English</string>
     <string name="library_search_placeholder">Поиск по названию или автору</string>
     <string name="library_filter_all">Все</string>
     <string name="library_filter_reading">Читаю</string>
@@ -47,11 +54,19 @@
     <string name="reader_return_page">Вернуться на страницу %1$d</string>
     <string name="reader_expand_section">Развернуть раздел</string>
     <string name="reader_collapse_section">Свернуть раздел</string>
-    <string name="reader_contents">Содержание</string>
+    <string name="reader_contents">Оглавление</string>
+    <string name="reader_menu">Меню читалки</string>
     <string name="reader_settings">Настройки чтения</string>
+    <string name="reader_settings_handle_open">Открыть настройки чтения</string>
+    <string name="reader_settings_handle_close">Свернуть настройки чтения</string>
     <string name="reader_chapter_n">Глава %1$d</string>
     <string name="reader_font_size">Размер шрифта</string>
+    <string name="reader_decrease_font_size">Уменьшить размер шрифта</string>
+    <string name="reader_increase_font_size">Увеличить размер шрифта</string>
     <string name="reader_line_height">Межстрочный интервал</string>
+    <string name="reader_decrease_line_height">Уменьшить межстрочный интервал</string>
+    <string name="reader_increase_line_height">Увеличить межстрочный интервал</string>
+    <string name="reader_quoted_text">«%1$s»</string>
     <string name="reader_font">Шрифт</string>
     <string name="reader_font_literata">Literata</string>
     <string name="reader_font_sans">Без засечек</string>
@@ -64,13 +79,10 @@
     <string name="reader_search">Поиск</string>
     <string name="reader_search_placeholder">Слова или номер страницы</string>
     <string name="reader_search_hint">Поиск по всей книге —\nвведите несколько букв, фразу\nили номер страницы</string>
-    <string name="reader_search_matches">Найдено совпадений: %1$d</string>
-    <string name="reader_search_one_match">Найдено одно совпадение</string>
     <string name="reader_search_truncated">показаны первые %1$d</string>
     <string name="reader_search_empty">По запросу «%1$s» ничего не найдено</string>
     <string name="reader_search_go_to_page">Перейти на страницу %1$d</string>
-    <string name="reader_search_of_pages">Всего страниц в книге: %1$d</string>
-    <string name="reader_search_pages_range">Всего страниц в книге: %1$d</string>
+    <string name="reader_search_of_pages">из %1$d в этой книге</string>
     <string name="reader_search_clear">Очистить</string>
     <string name="reader_quotes_empty">Цитат пока нет. Нажмите и удерживайте текст во время чтения, затем выберите «Цитата».</string>
     <string name="reader_remove">Удалить</string>
@@ -95,11 +107,9 @@
     <string name="reader_chapter_new_page">Начинать главы с новой страницы</string>
     <string name="reader_show_page_count">Показывать счётчик страниц</string>
     <string name="reader_show_chapter_pages">Считать страницы внутри главы</string>
-    <string name="reader_chapter_pages_left">Страниц до конца главы: %1$d</string>
     <string name="reader_chapter_last_page">Последняя страница главы</string>
     <string name="completion_title">Книга прочитана! 🎉</string>
     <string name="completion_started">Начало чтения: %1$s</string>
-    <string name="completion_days">Дней на чтение: %1$d</string>
     <string name="completion_one_day">Прочитана за один день</string>
     <string name="completion_time">Общее время чтения: %1$s</string>
     <string name="duration_h_m">%1$d ч %2$d мин</string>
@@ -150,7 +160,7 @@
     <string name="reader_tutorial_step1_title">Нижняя панель</string>
     <string name="reader_tutorial_step1_body">Перемещайте ползунки главы и книги, чтобы быстро переходить по тексту. Нажмите на значок шестерёнки, чтобы открыть настройки.</string>
     <string name="reader_tutorial_step2_title">Верхняя панель</string>
-    <string name="reader_tutorial_step2_body">Кнопка «Назад» возвращает в библиотеку, а по центру отображается название книги. В меню справа находятся Содержание, Закладки, Цитаты и Поиск.</string>
+    <string name="reader_tutorial_step2_body">Кнопка «Назад» возвращает в библиотеку, а по центру отображается название книги. В меню справа находятся Оглавление, Закладки, Цитаты и Поиск.</string>
     <string name="reader_tutorial_step3_title">Настройки чтения</string>
     <string name="reader_tutorial_step3_body">На вкладке «Внешний вид» настраиваются яркость, тема, шрифт, интервал и поля. Вкладка «Страницы» ниже отвечает за оформление страниц и жесты.</string>
     <string name="reader_tutorial_step4_title">Контекстный перевод</string>
@@ -167,5 +177,29 @@
         <item quantity="few">%1$d страницы</item>
         <item quantity="many">%1$d страниц</item>
         <item quantity="other">%1$d страницы</item>
+    </plurals>
+    <plurals name="completion_days">
+        <item quantity="one">Вы читали %1$d день</item>
+        <item quantity="few">Вы читали %1$d дня</item>
+        <item quantity="many">Вы читали %1$d дней</item>
+        <item quantity="other">Вы читали %1$d дня</item>
+    </plurals>
+    <plurals name="reader_search_matches">
+        <item quantity="one">%1$d совпадение</item>
+        <item quantity="few">%1$d совпадения</item>
+        <item quantity="many">%1$d совпадений</item>
+        <item quantity="other">%1$d совпадения</item>
+    </plurals>
+    <plurals name="reader_search_pages_range">
+        <item quantity="one">В этой книге %1$d страница</item>
+        <item quantity="few">В этой книге %1$d страницы</item>
+        <item quantity="many">В этой книге %1$d страниц</item>
+        <item quantity="other">В этой книге %1$d страницы</item>
+    </plurals>
+    <plurals name="reader_chapter_pages_left">
+        <item quantity="one">Осталась %1$d страница в главе</item>
+        <item quantity="few">Осталось %1$d страницы в главе</item>
+        <item quantity="many">Осталось %1$d страниц в главе</item>
+        <item quantity="other">Осталось %1$d страницы в главе</item>
     </plurals>
 </resources>

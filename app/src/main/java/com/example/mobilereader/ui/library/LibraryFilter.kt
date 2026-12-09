@@ -9,12 +9,18 @@ internal enum class LibraryFilter(val status: ReadingStatus?) {
     FINISHED(ReadingStatus.FINISHED),
 }
 
-internal fun filterBooks(books: List<Book>, query: String, filter: LibraryFilter): List<Book> {
+internal fun filterBooks(
+    books: List<Book>,
+    query: String,
+    filter: LibraryFilter,
+    untitledLabel: String = "",
+): List<Book> {
     val search = query.trim()
     return books.filter { book ->
+        val searchableTitle = book.title.takeIf { it.isNotBlank() } ?: untitledLabel
         (filter.status == null || book.status == filter.status) &&
             (search.isEmpty() ||
-                book.title.contains(search, ignoreCase = true) ||
+                searchableTitle.contains(search, ignoreCase = true) ||
                 book.author?.contains(search, ignoreCase = true) == true)
     }
 }

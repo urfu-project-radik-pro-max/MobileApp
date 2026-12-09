@@ -1,5 +1,6 @@
 package com.example.mobilereader.ui.library
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -83,13 +85,17 @@ import coil3.compose.AsyncImage
 import com.example.mobilereader.R
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.data.model.ReadingStatus
+import com.example.mobilereader.ui.AppLanguageDialog
+import com.example.mobilereader.ui.applyAppLanguage
+import com.example.mobilereader.ui.displayTitle
+import com.example.mobilereader.ui.rememberCurrentAppLanguage
 import java.io.File
 import java.text.NumberFormat
 
 @Composable
 internal fun LibraryScreen(
     books: List<Book>,
-    openingProblem: String?,
+    @StringRes openingProblemResId: Int?,
     deletingBookId: String?,
     coverFileFor: (Book) -> File?,
     onAddBook: () -> Unit,
@@ -101,13 +107,28 @@ internal fun LibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var pendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
-    val visibleBooks = remember(books, query, filter) { filterBooks(books, query, filter) }
+    var languageDialogOpen by rememberSaveable { mutableStateOf(false) }
+    val untitledLabel = stringResource(R.string.library_untitled_epub)
+    val visibleBooks = remember(books, query, filter, untitledLabel) {
+        filterBooks(books, query, filter, untitledLabel)
+    }
+    val currentLanguage = rememberCurrentAppLanguage()
+    if (languageDialogOpen) {
+        AppLanguageDialog(
+            selected = currentLanguage,
+            onSelect = { selected ->
+                languageDialogOpen = false
+                applyAppLanguage(selected)
+            },
+            onDismiss = { languageDialogOpen = false },
+        )
+    }
     val pendingDeletion = books.firstOrNull { it.id == pendingDeletionId }
     if (pendingDeletion != null) {
         AlertDialog(
             onDismissRequest = { pendingDeletionId = null },
             title = { Text(stringResource(R.string.library_delete_title)) },
-            text = { Text(stringResource(R.string.library_delete_message, pendingDeletion.title)) },
+            text = { Text(stringResource(R.string.library_delete_message, pendingDeletion.displayTitle())) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingDeletionId = null
@@ -150,13 +171,28 @@ internal fun LibraryScreen(
                 .padding(horizontal = 16.dp),
         ) {
             Spacer(Modifier.height(if (keyboardVisible) 12.dp else 48.dp))
-            Text(
-                text = stringResource(R.string.library_title),
-                modifier = Modifier.fillMaxWidth().semantics { heading() },
-                color = colors.onSurface,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                textAlign = TextAlign.Center,
-            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.library_title),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 48.dp)
+                        .semantics { heading() },
+                    color = colors.onSurface,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    textAlign = TextAlign.Center,
+                )
+                IconButton(
+                    onClick = { languageDialogOpen = true },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = stringResource(R.string.library_settings),
+                        tint = colors.onSurface,
+                    )
+                }
+            }
             Spacer(Modifier.height(14.dp))
             LibrarySearch(query, onQueryChange = { query = it })
             Spacer(Modifier.height(10.dp))
@@ -200,9 +236,9 @@ internal fun LibraryScreen(
                     }
                 }
             }
-            if (openingProblem != null) {
+            if (openingProblemResId != null) {
                 Text(
-                    text = openingProblem,
+                    text = stringResource(openingProblemResId),
                     modifier = Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     color = colors.error,
                     style = MaterialTheme.typography.bodySmall,
@@ -354,9 +390,10 @@ private fun LibraryBookCard(
                     else -> NeutralCover()
                 }
             }
+            val displayTitle = book.displayTitle()
             Spacer(Modifier.height(10.dp))
             Text(
-                text = book.title,
+                text = displayTitle,
                 modifier = Modifier.fillMaxWidth(),
                 color = colors.onSurface,
                 fontSize = 14.sp,
@@ -397,7 +434,7 @@ private fun LibraryBookCard(
                     contentColor = colors.onSurface,
                 ),
             ) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.library_book_menu, book.title))
+                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.library_book_menu, book.displayTitle()))
             }
             DropdownMenu(expanded = menuExpanded && canDelete, onDismissRequest = { menuExpanded = false }) {
                 DropdownMenuItem(

@@ -105,6 +105,10 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import java.text.NumberFormat
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -446,7 +450,7 @@ internal fun ReaderTopBar(
                         Box {
                             TonalBarButton(
                                 icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                contentDescription = stringResource(R.string.reader_contents),
+                                contentDescription = stringResource(R.string.reader_menu),
                                 colors = colors,
                                 onClick = { onMenuExpandedChange(true) },
                             )
@@ -680,12 +684,23 @@ internal fun ReaderBottomBar(
                     },
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    val handleDescription = stringResource(
+                        if (panelMotion.isOpen) {
+                            R.string.reader_settings_handle_close
+                        } else {
+                            R.string.reader_settings_handle_open
+                        },
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(22.dp)
                             .then(panelDrag)
+                            .semantics {
+                                contentDescription = handleDescription
+                                role = Role.Button
+                            }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -748,9 +763,10 @@ internal fun ReaderBottomBar(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            val locale = LocalConfiguration.current.locales[0]
                             titleLines.second?.let { secondLine ->
                                 Text(
-                                    text = secondLine.uppercase(),
+                                    text = secondLine.uppercase(locale),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.secondaryText,
                                     letterSpacing = 1.2.sp,
@@ -830,8 +846,9 @@ private fun ReaderProgressRows(
         val endPage = chapterStartPages.getOrNull(currentChapter + 1)?.minus(1) ?: totalPages - 1
         (endPage - startPage).coerceAtLeast(0)
     } else null
+    val locale = LocalConfiguration.current.locales[0]
     ProgressRow(
-        label = stringResource(R.string.reader_track_chapter).uppercase(),
+        label = stringResource(R.string.reader_track_chapter).uppercase(locale),
         fraction = chapterFraction.coerceIn(0f, 1f),
         onSeek = onSeekChapter,
         colors = colors,
@@ -842,7 +859,7 @@ private fun ReaderProgressRows(
     )
     Spacer(Modifier.height(6.dp))
     ProgressRow(
-        label = stringResource(R.string.reader_track_book).uppercase(),
+        label = stringResource(R.string.reader_track_book).uppercase(locale),
         labelWidth = 48.dp,
         valueWidth = 60.dp,
         fraction = bookFraction.coerceIn(0f, 1f),
@@ -1001,6 +1018,9 @@ private fun ProgressRow(
                 )
             }
         }
+        val locale = LocalConfiguration.current.locales[0]
+        val integerFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+        val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
         val leftWord = stringResource(R.string.reader_percent_left)
         Text(
             text = buildAnnotatedString {
@@ -1010,8 +1030,8 @@ private fun ProgressRow(
                 }
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
                     append(
-                        pagesLeftOf?.let { "${it(shown)}" }
-                            ?: "${((1f - shown) * 100).roundToInt()}%",
+                        pagesLeftOf?.let { integerFormat.format(it(shown)) }
+                            ?: percentFormat.format(1f - shown),
                     )
                 }
                 withStyle(SpanStyle(color = colors.secondaryText)) {

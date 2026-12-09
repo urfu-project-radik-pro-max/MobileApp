@@ -4,11 +4,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
-import androidx.activity.ComponentActivity
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,7 +73,7 @@ internal fun initialBookRoute(
         ?.let { BookRoute.Reading(it.id) } ?: BookRoute.Library
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     var volumeKeyHandler: ((forward: Boolean, phase: VolumeKeyPhase) -> Boolean)? = null
 
     private enum class VolumePressState {
@@ -87,7 +88,8 @@ class MainActivity : ComponentActivity() {
     private val libraryActions get() = readerApplication.libraryActions
     private var bookRoute by mutableStateOf<BookRoute>(BookRoute.Starting)
     private var restoredPickerPending = false
-    private var openingProblem by mutableStateOf<String?>(null)
+    @get:StringRes
+    private var openingProblemResId by mutableStateOf<Int?>(null)
     private val openBookPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { selectedUri ->
             restoredPickerPending = false
@@ -112,7 +114,7 @@ class MainActivity : ComponentActivity() {
         }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        openingProblem = savedInstanceState?.getString("libraryProblem")
+        openingProblemResId = savedInstanceState?.getInt("libraryProblemResId", 0)?.takeIf { it != 0 }
         if (libraryActions.importing.value) {
             bookRoute = BookRoute.Importing
         }
@@ -161,11 +163,11 @@ class MainActivity : ComponentActivity() {
                         openStoredBook(pending.bookId)
                     }
                     LibraryActionEvent.ImportFailed -> {
-                        openingProblem = getString(R.string.library_import_error)
+                        openingProblemResId = R.string.library_import_error
                         bookRoute = BookRoute.Library
                     }
                     LibraryActionEvent.DeleteFailed -> {
-                        openingProblem = getString(R.string.library_delete_error)
+                        openingProblemResId = R.string.library_delete_error
                     }
                 }
                 libraryActions.consumeEvent(pending)
@@ -198,7 +200,7 @@ class MainActivity : ComponentActivity() {
                             bookId = route.bookId,
                             onBack = returnToLibrary,
                             onMissing = {
-                                openingProblem = getString(R.string.library_book_missing)
+                                openingProblemResId = R.string.library_book_missing
                                 returnToLibrary()
                             },
                         )
@@ -219,7 +221,7 @@ class MainActivity : ComponentActivity() {
                         val books by bookRepository.books.collectAsStateWithLifecycle()
                         LibraryScreen(
                             books = books,
-                            openingProblem = openingProblem,
+                            openingProblemResId = openingProblemResId,
                             deletingBookId = deletingBookId,
                             showTutorialHint = readerTutorialPending == true,
                             coverFileFor = bookRepository::coverFileFor,
@@ -234,7 +236,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("libraryProblem", openingProblem)
+        outState.putInt("libraryProblemResId", openingProblemResId ?: 0)
         outState.putString("selectedBookId", (bookRoute as? BookRoute.Reading)?.bookId)
         outState.putString("bookRoute", when (bookRoute) {
             BookRoute.Starting -> "starting"
@@ -323,40 +325,40 @@ class MainActivity : ComponentActivity() {
 
     private fun pickBook() {
         if (bookRoute != BookRoute.Library) return
-        openingProblem = null
+        openingProblemResId = null
         bookRoute = BookRoute.Picking
         try {
             openBookPicker.launch(arrayOf("application/epub+zip", "application/octet-stream", "application/zip"))
         } catch (problem: Exception) {
             Log.w("MobileReader", "Could not open the document picker", problem)
-            openingProblem = getString(R.string.library_picker_error)
+            openingProblemResId = R.string.library_picker_error
             bookRoute = BookRoute.Library
         }
     }
 
     private fun showLibraryCheckError(problem: Exception) {
         Log.w("MobileReader", "Could not check the library", problem)
-        if (openingProblem == null) openingProblem = getString(R.string.library_check_error)
+        if (openingProblemResId == null) openingProblemResId = R.string.library_check_error
     }
 
     private fun openStoredBook(bookId: String) {
         if (libraryActions.deletingBookId.value == bookId) return
         if (bookRepository.bookById(bookId) == null) {
-            openingProblem = getString(R.string.library_book_missing)
+            openingProblemResId = R.string.library_book_missing
             bookRoute = BookRoute.Library
             return
         }
-        openingProblem = null
+        openingProblemResId = null
         bookRoute = BookRoute.Reading(bookId)
     }
 
     private fun deleteBook(bookId: String) {
-        openingProblem = null
+        openingProblemResId = null
         libraryActions.startDelete(bookId)
     }
 
     private fun importSelectedBook(selectedUri: Uri) {
-        openingProblem = null
+        openingProblemResId = null
         libraryActions.startImport(selectedUri)
     }
 }

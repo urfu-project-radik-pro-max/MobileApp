@@ -59,9 +59,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -87,6 +89,7 @@ import com.example.mobilereader.ui.reader.selection.readerHighlights
 import com.example.mobilereader.ui.reader.selection.rememberReaderHighlights
 import com.example.mobilereader.ui.reader.selection.rememberTextFragment
 import java.io.File
+import java.text.NumberFormat
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -483,7 +486,7 @@ internal fun PagedReader(
                     if (left == 0) {
                         stringResource(R.string.reader_chapter_last_page)
                     } else {
-                        stringResource(R.string.reader_chapter_pages_left, left)
+                        pluralStringResource(R.plurals.reader_chapter_pages_left, left, left)
                     }
                 } else {
                     stringResource(R.string.reader_page_of, shownPage + 1, realPageCount)
@@ -735,8 +738,10 @@ internal fun BrightnessOverlay(
                     tint = colors.accent,
                 )
                 Spacer(Modifier.width(8.dp))
+                val locale = LocalConfiguration.current.locales[0]
+                val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
                 Text(
-                    text = "${(brightnessPosition(brightness ?: 0f) * 100).roundToInt()}%",
+                    text = percentFormat.format(brightnessPosition(brightness ?: 0f)),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

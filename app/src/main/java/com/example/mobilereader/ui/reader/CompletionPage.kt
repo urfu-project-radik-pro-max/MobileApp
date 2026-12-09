@@ -22,15 +22,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.mobilereader.R
 import com.example.mobilereader.data.model.Book
+import com.example.mobilereader.ui.displayTitle
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -76,7 +80,7 @@ fun CompletionPage(
         book?.let {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "“${it.title}”",
+                text = stringResource(R.string.reader_quoted_text, it.displayTitle()),
                 style = MaterialTheme.typography.titleMedium,
                 fontStyle = FontStyle.Italic,
                 color = colors.secondaryText,
@@ -86,13 +90,16 @@ fun CompletionPage(
         Spacer(Modifier.height(32.dp))
 
         if (book != null) {
+            val locale = LocalConfiguration.current.locales[0]
             val zone = ZoneId.systemDefault()
             val started = book.startedAtMillis ?: book.addedAtMillis
             val finished = book.finishedAtMillis ?: System.currentTimeMillis()
             val startedDate = Instant.ofEpochMilli(started).atZone(zone).toLocalDate()
             val finishedDate = Instant.ofEpochMilli(finished).atZone(zone).toLocalDate()
             val days = (ChronoUnit.DAYS.between(startedDate, finishedDate) + 1).coerceAtLeast(1)
-            val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG)
+            val formatter = remember(locale) {
+                DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)
+            }
 
             StatRow(
                 icon = Icons.Rounded.CalendarMonth,
@@ -104,7 +111,7 @@ fun CompletionPage(
                 text = if (days == 1L) {
                     stringResource(R.string.completion_one_day)
                 } else {
-                    stringResource(R.string.completion_days, days)
+                    pluralStringResource(R.plurals.completion_days, days.toInt(), days)
                 },
                 colors = colors,
             )

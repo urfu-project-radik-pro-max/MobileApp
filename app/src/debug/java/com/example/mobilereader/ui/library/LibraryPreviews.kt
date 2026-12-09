@@ -54,7 +54,7 @@ private fun LibraryPreview(theme: AppTheme) {
     MobileReaderTheme(theme) {
         LibraryScreen(
             books = books,
-            openingProblem = null,
+            openingProblemResId = null,
             deletingBookId = null,
             coverFileFor = { null },
             onAddBook = {},

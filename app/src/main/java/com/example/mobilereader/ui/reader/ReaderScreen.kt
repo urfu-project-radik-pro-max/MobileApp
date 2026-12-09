@@ -74,6 +74,7 @@ import com.example.mobilereader.ui.reader.selection.SelectionController
 import com.example.mobilereader.ui.reader.selection.SelectionHandles
 import com.example.mobilereader.ui.reader.selection.SelectionText
 import com.example.mobilereader.ui.reader.selection.bookSelectionGestures
+import com.example.mobilereader.ui.displayTitle
 import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.appColorSchemeFor
 import kotlinx.coroutines.delay
@@ -645,7 +646,7 @@ private fun ReaderContent(
 
         ReaderTopBar(
             visible = chromeVisible,
-            title = ready.book.title,
+            title = ready.book.displayTitle(),
             author = ready.book.author,
             colors = colors,
             searchVisible = searchVisible,

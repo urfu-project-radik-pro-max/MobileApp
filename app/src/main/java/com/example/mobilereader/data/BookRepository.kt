@@ -146,7 +146,7 @@ class BookRepository internal constructor(
             currentCoroutineContext().ensureActive()
             val newBook = Book(
                 id = bookId,
-                title = metadata.title?.takeIf { it.isNotBlank() } ?: "Untitled EPUB",
+                title = metadata.title?.trim().orEmpty(),
                 author = metadata.author,
                 format = BookFormat.EPUB,
                 sourceUri = sourceUri,

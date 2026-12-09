@@ -1,6 +1,13 @@
 <resources>
     <string name="app_name">MobileReader</string>
     <string name="library_title">My library</string>
+    <string name="library_settings">Settings</string>
+    <string name="library_untitled_epub">Untitled EPUB</string>
+    <string name="settings_language">Language</string>
+    <string name="language_dialog_title">Language</string>
+    <string name="language_system_default">System default</string>
+    <string name="language_russian">Русский</string>
+    <string name="language_english">English</string>
     <string name="library_search_placeholder">Search by title or author</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_reading">Reading</string>
@@ -47,13 +54,21 @@
     <string name="reader_expand_section">Expand section</string>
     <string name="reader_collapse_section">Collapse section</string>
     <string name="reader_contents">Contents</string>
+    <string name="reader_menu">Reader menu</string>
     <string name="reader_settings">Reading settings</string>
+    <string name="reader_settings_handle_open">Expand reading settings</string>
+    <string name="reader_settings_handle_close">Collapse reading settings</string>
     <string name="reader_settings_tab_appearance">Appearance</string>
     <string name="reader_settings_tab_pages">Pages</string>
     <string name="reader_settings_tab_translation">Translate</string>
     <string name="reader_chapter_n">Chapter %1$d</string>
     <string name="reader_font_size">Font size</string>
+    <string name="reader_decrease_font_size">Decrease font size</string>
+    <string name="reader_increase_font_size">Increase font size</string>
     <string name="reader_line_height">Line spacing</string>
+    <string name="reader_decrease_line_height">Decrease line spacing</string>
+    <string name="reader_increase_line_height">Increase line spacing</string>
+    <string name="reader_quoted_text">“%1$s”</string>
     <string name="reader_font">Font</string>
     <string name="reader_font_literata">Literata</string>
     <string name="reader_font_serif">Serif</string>
@@ -67,13 +82,10 @@
     <string name="reader_search">Search</string>
     <string name="reader_search_placeholder">Words or page number</string>
     <string name="reader_search_hint">Search the whole book —\ntype a few letters, a phrase\nor a page number</string>
-    <string name="reader_search_matches">%1$d matches</string>
-    <string name="reader_search_one_match">1 match</string>
     <string name="reader_search_truncated">showing first %1$d</string>
     <string name="reader_search_empty">Nothing found for “%1$s”</string>
     <string name="reader_search_go_to_page">Go to page %1$d</string>
     <string name="reader_search_of_pages">of %1$d in this book</string>
-    <string name="reader_search_pages_range">This book has %1$d pages</string>
     <string name="reader_search_clear">Clear</string>
     <string name="reader_quotes_empty">No quotes yet. Long-press text while reading, then choose “Quote”.</string>
     <string name="reader_remove">Remove</string>
@@ -101,11 +113,9 @@
     <string name="reader_chapter_new_page">Chapters start on a new page</string>
     <string name="reader_show_page_count">Show page count</string>
     <string name="reader_show_chapter_pages">Count pages within chapter</string>
-    <string name="reader_chapter_pages_left">%1$d pages left in chapter</string>
     <string name="reader_chapter_last_page">Last page of the chapter</string>
     <string name="completion_title">Book finished! 🎉</string>
     <string name="completion_started">Started on %1$s</string>
-    <string name="completion_days">It took you %1$d days</string>
     <string name="completion_one_day">Finished in a single day</string>
     <string name="completion_time">Total reading time: %1$s</string>
     <string name="duration_h_m">%1$d h %2$d min</string>
@@ -164,5 +174,21 @@
     <plurals name="contextual_translation_page_count">
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
+    </plurals>
+    <plurals name="completion_days">
+        <item quantity="one">It took you %1$d day</item>
+        <item quantity="other">It took you %1$d days</item>
+    </plurals>
+    <plurals name="reader_search_matches">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
+    <plurals name="reader_search_pages_range">
+        <item quantity="one">This book has %1$d page</item>
+        <item quantity="other">This book has %1$d pages</item>
+    </plurals>
+    <plurals name="reader_chapter_pages_left">
+        <item quantity="one">%1$d page left in chapter</item>
+        <item quantity="other">%1$d pages left in chapter</item>
     </plurals>
 </resources>

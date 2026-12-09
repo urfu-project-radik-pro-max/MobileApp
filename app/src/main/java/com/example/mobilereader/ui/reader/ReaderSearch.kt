@@ -40,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -50,6 +52,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.mobilereader.R
 import com.example.mobilereader.data.model.ContentElement
+import java.text.NumberFormat
 import kotlinx.coroutines.yield
 
 
@@ -227,11 +230,11 @@ fun ReaderSearchOverlay(
 
                 current != null -> {
                     item(key = "count") {
-                        val count = if (current.totalCount == 1) {
-                            stringResource(R.string.reader_search_one_match)
-                        } else {
-                            stringResource(R.string.reader_search_matches, current.totalCount)
-                        }
+                        val count = pluralStringResource(
+                            R.plurals.reader_search_matches,
+                            current.totalCount,
+                            current.totalCount,
+                        )
                         val label = if (current.truncated) {
                             "$count · " + stringResource(
                                 R.string.reader_search_truncated,
@@ -352,7 +355,11 @@ private fun GoToPageCard(
                     )
                 } else {
                     Text(
-                        text = stringResource(R.string.reader_search_pages_range, totalPages),
+                        text = pluralStringResource(
+                            R.plurals.reader_search_pages_range,
+                            totalPages,
+                            totalPages,
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.secondaryText,
                     )
@@ -416,9 +423,11 @@ private fun SearchResultRow(
             )
         }
         if (page != null) {
+            val locale = LocalConfiguration.current.locales[0]
+            val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "${page + 1}",
+                text = numberFormat.format(page + 1),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.secondaryText,
             )

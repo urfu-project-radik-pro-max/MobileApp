@@ -2,6 +2,7 @@
 agp = "9.4.0"
 kotlin = "2.3.10"
 activityCompose = "1.13.0"
+appcompat = "1.8.0"
 composeBom = "2026.06.00"
 material3 = "1.5.0-alpha22"
 jsoup = "1.21.1"
@@ -14,6 +15,7 @@ datastore = "1.1.7"
 
 [libraries]
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }
 compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
