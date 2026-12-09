@@ -1,18 +1,13 @@
 package com.example.mobilereader.data.translation
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 @Serializable
 data class ContextualTranslationRequest(
@@ -67,114 +62,61 @@ class ContextualTranslationGateway(
             return ContextualTranslationResult.Demonstration
         }
 
-        val address = try {
-            URL(serverAddress.trim())
-        } catch (error: Exception) {
-            throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
-        }
-        if (address.protocol != "https" && address.protocol != "http") {
-            throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
-        }
-        if (address.protocol == "http" && !allowUnencryptedConnection) {
-            throw ContextualTranslationException(ContextualTranslationProblem.UNENCRYPTED_CONNECTION)
-        }
-
-        val ioExecutor = Dispatchers.IO.asExecutor()
-        return suspendCancellableCoroutine { continuation ->
-            val activeConnection = AtomicReference<HttpURLConnection?>(null)
-            continuation.invokeOnCancellation {
-                ioExecutor.execute {
-                    activeConnection.get()?.let { connection ->
-                        runCatching { connection.disconnect() }
-                    }
-                }
+        return withContext(Dispatchers.IO) {
+            val address = try {
+                URL(serverAddress.trim())
+            } catch (error: Exception) {
+                throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
             }
-            ioExecutor.execute {
-                if (!continuation.isActive) return@execute
-                val connection = try {
-                    address.openConnection() as HttpURLConnection
+            if (address.protocol != "https" && address.protocol != "http") {
+                throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
+            }
+            if (address.protocol == "http" && !allowUnencryptedConnection) {
+                throw ContextualTranslationException(ContextualTranslationProblem.UNENCRYPTED_CONNECTION)
+            }
+            val connection = try {
+                address.openConnection() as HttpURLConnection
+            } catch (error: Exception) {
+                throw ContextualTranslationException(ContextualTranslationProblem.NETWORK)
+            }
+            try {
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 90_000
+                connection.doOutput = true
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { output ->
+                    output.write(json.encodeToString(request).toByteArray(Charsets.UTF_8))
+                }
+                if (connection.responseCode !in 200..299) {
+                    throw ContextualTranslationException(
+                        ContextualTranslationProblem.SERVER_RESPONSE,
+                        connection.responseCode,
+                    )
+                }
+                val responseBody = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    reader.readText()
+                }
+                val response = try {
+                    json.decodeFromString<ContextualTranslationResponse>(responseBody)
                 } catch (error: Exception) {
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(
-                            ContextualTranslationException(ContextualTranslationProblem.NETWORK),
-                        )
-                    }
-                    return@execute
+                    throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
                 }
-                activeConnection.set(connection)
-                if (!continuation.isActive) {
-                    runCatching { connection.disconnect() }
-                    return@execute
+                if (response.translation.isBlank() && response.explanation.isBlank()) {
+                    throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
                 }
-                try {
-                    connection.requestMethod = "POST"
-                    connection.connectTimeout = 10_000
-                    connection.readTimeout = 90_000
-                    connection.doOutput = true
-                    connection.instanceFollowRedirects = false
-                    connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    connection.setRequestProperty("Accept", "application/json")
-                    connection.outputStream.use { output ->
-                        output.write(json.encodeToString(request).toByteArray(Charsets.UTF_8))
-                    }
-                    if (!continuation.isActive) return@execute
-                    if (connection.responseCode !in 200..299) {
-                        throw ContextualTranslationException(
-                            ContextualTranslationProblem.SERVER_RESPONSE,
-                            connection.responseCode,
-                        )
-                    }
-                    val contentLength = connection.contentLengthLong
-                    if (contentLength > MAX_RESPONSE_BYTES) {
-                        throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
-                    }
-                    val responseBody = connection.inputStream.use { input ->
-                        val buffer = ByteArray(8 * 1024)
-                        val output = ByteArrayOutputStream()
-                        var total = 0
-                        while (true) {
-                            if (!continuation.isActive) return@execute
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > MAX_RESPONSE_BYTES) {
-                                throw ContextualTranslationException(
-                                    ContextualTranslationProblem.INVALID_RESPONSE,
-                                )
-                            }
-                            output.write(buffer, 0, read)
-                        }
-                        output.toString(Charsets.UTF_8.name())
-                    }
-                    val response = try {
-                        json.decodeFromString<ContextualTranslationResponse>(responseBody)
-                    } catch (error: Exception) {
-                        throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
-                    }
-                    if (response.translation.isBlank() && response.explanation.isBlank()) {
-                        throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
-                    }
-                    if (continuation.isActive) {
-                        continuation.resume(ContextualTranslationResult.Complete(response))
-                    }
-                } catch (error: CancellationException) {
-                    if (continuation.isActive) continuation.resumeWithException(error)
-                } catch (error: ContextualTranslationException) {
-                    if (continuation.isActive) continuation.resumeWithException(error)
-                } catch (error: Exception) {
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(
-                            ContextualTranslationException(ContextualTranslationProblem.NETWORK),
-                        )
-                    }
-                } finally {
-                    runCatching { connection.disconnect() }
-                }
+                ContextualTranslationResult.Complete(response)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: ContextualTranslationException) {
+                throw error
+            } catch (error: Exception) {
+                throw ContextualTranslationException(ContextualTranslationProblem.NETWORK)
+            } finally {
+                connection.disconnect()
             }
         }
-    }
-
-    private companion object {
-        const val MAX_RESPONSE_BYTES = 1 * 1024 * 1024
     }
 }

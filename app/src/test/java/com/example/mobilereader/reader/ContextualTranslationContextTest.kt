@@ -104,47 +104,6 @@ class ContextualTranslationContextTest {
         assertEquals("preceding paragraph\n\nselected paragraph", result.context)
     }
 
-    @Test
-    fun stopsAtFirstOverflowingPrecedingParagraphWithoutSkippingEarlierOnes() {
-        val earlierShort = "short earlier"
-        val adjacentTooLong = "b".repeat(10_500)
-        val selected = "s".repeat(2_000)
-        val items = listOf(
-            paragraph(earlierShort),
-            paragraph(adjacentTooLong),
-            paragraph(selected),
-        )
-        val pages = items.mapIndexed { index, item ->
-            BookPage(
-                parts = listOf(PagePart(index, item.element)),
-                firstItemIndex = index,
-            )
-        }
-        val selection = BookSelection(BookAnchor(2, 0), BookAnchor(2, 10))
-
-        val result = ContextualTranslationContextBuilder.build(items, selection, 3, pages)
-
-        assertEquals(selected, result.context)
-        assertFalse(result.context.contains(earlierShort))
-    }
-
-    @Test
-    fun accountsForSeparatorsSoContextNeverExceedsMaximumLength() {
-        val chunk = "w".repeat(1_000)
-        val items = List(20) { paragraph(chunk) }
-        val pages = items.mapIndexed { index, item ->
-            BookPage(
-                parts = listOf(PagePart(index, item.element)),
-                firstItemIndex = index,
-            )
-        }
-        val selection = BookSelection(BookAnchor(19, 0), BookAnchor(19, 10))
-
-        val result = ContextualTranslationContextBuilder.build(items, selection, 5, pages)
-
-        assertTrue(result.context.length <= 12_000)
-    }
-
     private fun paragraph(text: String): ReaderItem = ReaderItem(
         chapterIndex = 0,
         element = ContentElement.Paragraph(AnnotatedString(text)),

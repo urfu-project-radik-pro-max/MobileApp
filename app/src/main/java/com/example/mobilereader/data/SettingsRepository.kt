@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.mobilereader.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -92,10 +93,16 @@ data class AppSettings(
     val autoInvertImages: Boolean = true,
 )
 
+private val defaultTranslationServerAddress = if (BuildConfig.DEBUG) {
+    "http://192.168.1.46:8000/api/contextual-translation"
+} else {
+    ""
+}
+
 data class TranslationSettings(
     val contextPageCount: Int = 2,
     val instruction: String = "",
-    val serverAddress: String = "",
+    val serverAddress: String = defaultTranslationServerAddress,
 )
 
 
@@ -178,7 +185,7 @@ class SettingsRepository(private val context: Context) {
             TranslationSettings(
                 contextPageCount = (preferences[Keys.translationContextPageCount] ?: 2).coerceIn(1, 5),
                 instruction = preferences[Keys.translationInstruction].orEmpty(),
-                serverAddress = preferences[Keys.translationServerAddress].orEmpty(),
+                serverAddress = preferences[Keys.translationServerAddress] ?: defaultTranslationServerAddress,
             )
         }
 
@@ -187,7 +194,7 @@ class SettingsRepository(private val context: Context) {
             val current = TranslationSettings(
                 contextPageCount = (preferences[Keys.translationContextPageCount] ?: 2).coerceIn(1, 5),
                 instruction = preferences[Keys.translationInstruction].orEmpty(),
-                serverAddress = preferences[Keys.translationServerAddress].orEmpty(),
+                serverAddress = preferences[Keys.translationServerAddress] ?: defaultTranslationServerAddress,
             )
             val updated = transform(current)
             preferences[Keys.translationContextPageCount] = updated.contextPageCount.coerceIn(1, 5)

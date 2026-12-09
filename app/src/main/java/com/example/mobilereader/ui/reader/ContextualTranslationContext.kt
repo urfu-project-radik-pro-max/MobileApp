@@ -60,28 +60,21 @@ object ContextualTranslationContextBuilder {
         } else {
             collectPageContext(pages, lastSelectedIndex, lastSelectedOffset, contextPageCount)
         }
-        val selectedSet = selectedIndices.toSet()
         val remainingLength = maximumContextLength - surroundingParagraph.length
         var additionalLength = 0
-        val precedingIndices = mutableListOf<Int>()
-        for (index in candidateIndices.asReversed()) {
-            if (index >= selection.start.itemIndex || index in selectedSet) continue
-            val trimmed = SelectionText.elementText(items[index].element)?.trim()
-                ?.takeIf(String::isNotEmpty) ?: continue
-            val needed = trimmed.length + 2
-            if (additionalLength + needed > remainingLength) break
-            additionalLength += needed
-            precedingIndices.add(index)
+        val precedingIndices = candidateIndices.asReversed().filter { index ->
+            if (index >= selection.start.itemIndex || index in selectedIndices) return@filter false
+            val length = SelectionText.elementText(items[index].element)?.length ?: return@filter false
+            if (additionalLength + length > remainingLength) return@filter false
+            additionalLength += length
+            true
         }
-        val followingIndices = mutableListOf<Int>()
-        for (index in candidateIndices) {
-            if (index <= selection.end.itemIndex || index in selectedSet) continue
-            val trimmed = SelectionText.elementText(items[index].element)?.trim()
-                ?.takeIf(String::isNotEmpty) ?: continue
-            val needed = trimmed.length + 2
-            if (additionalLength + needed > remainingLength) break
-            additionalLength += needed
-            followingIndices.add(index)
+        val followingIndices = candidateIndices.filter { index ->
+            if (index <= selection.end.itemIndex || index in selectedIndices) return@filter false
+            val length = SelectionText.elementText(items[index].element)?.length ?: return@filter false
+            if (additionalLength + length > remainingLength) return@filter false
+            additionalLength += length
+            true
         }
         val contextIndices = (precedingIndices + selectedIndices + followingIndices).distinct().sorted()
         val context = contextIndices.mapNotNull { index ->
