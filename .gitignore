@@ -20,4 +20,5 @@ backend/**/__pycache__/
 backend/certs/ca_bundle.pem
 
 # Отчёты (генерируются скриптом)
-backend/report.md
+backend/report.md*.db
+.clinerules
