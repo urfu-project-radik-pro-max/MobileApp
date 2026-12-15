@@ -633,52 +633,59 @@ private fun TranslationSettingsControls(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.contextual_translation_page_count_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onChrome,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = {
-                        onChange(
-                            settings.copy(
-                                contextPageCount = (settings.contextPageCount - 1).coerceAtLeast(1),
-                            ),
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.contextual_translation_context_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.onChrome,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            onChange(
+                                settings.copy(
+                                    contextPageCount = (settings.contextPageCount - 1).coerceAtLeast(1),
+                                ),
+                            )
+                        },
+                        enabled = settings.contextPageCount > 1,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = stringResource(R.string.contextual_translation_fewer_pages),
                         )
-                    },
-                    enabled = settings.contextPageCount > 1,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.contextual_translation_fewer_pages),
+                    }
+                    Text(
+                        text = pluralStringResource(
+                            R.plurals.contextual_translation_page_count,
+                            settings.contextPageCount,
+                            settings.contextPageCount,
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onChrome,
+                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
+                    IconButton(
+                        onClick = {
+                            onChange(
+                                settings.copy(
+                                    contextPageCount = (settings.contextPageCount + 1).coerceAtMost(5),
+                                ),
+                            )
+                        },
+                        enabled = settings.contextPageCount < 5,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.contextual_translation_more_pages),
+                        )
+                    }
                 }
                 Text(
-                    text = pluralStringResource(
-                        R.plurals.contextual_translation_page_count,
-                        settings.contextPageCount,
-                        settings.contextPageCount,
-                    ),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onChrome,
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    text = stringResource(R.string.contextual_translation_page_count_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryText,
                 )
-                IconButton(
-                    onClick = {
-                        onChange(
-                            settings.copy(
-                                contextPageCount = (settings.contextPageCount + 1).coerceAtMost(5),
-                            ),
-                        )
-                    },
-                    enabled = settings.contextPageCount < 5,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.contextual_translation_more_pages),
-                    )
-                }
             }
             OutlinedTextField(
                 value = settings.instruction,
@@ -1464,7 +1471,7 @@ private fun SettingToggleRow(
             tint = colors.onChrome,
             modifier = Modifier.size(22.dp),
         )
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) {
@@ -1475,7 +1482,7 @@ private fun SettingToggleRow(
                 )
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Switch(
             checked = checked,
             enabled = enabled,

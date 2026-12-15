@@ -411,8 +411,12 @@ private fun LibraryBookCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val formattedProgress = percentFormat.format(progress)
+                .replace("\u00A0%", "%")
+                .replace("\u202F%", "%")
+                .replace(" %", "%")
             Text(
-                text = stringResource(R.string.library_status_progress, status, percentFormat.format(progress)),
+                text = stringResource(R.string.library_status_progress, status, formattedProgress),
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )

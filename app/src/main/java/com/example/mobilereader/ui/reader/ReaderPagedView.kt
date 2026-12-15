@@ -777,7 +777,10 @@ internal fun BrightnessOverlay(
                 val locale = LocalConfiguration.current.locales[0]
                 val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
                 Text(
-                    text = percentFormat.format(brightnessPosition(brightness ?: 0f)),
+                    text = percentFormat.format(brightnessPosition(brightness ?: 0f))
+                        .replace("\u00A0%", "%")
+                        .replace("\u202F%", "%")
+                        .replace(" %", "%"),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

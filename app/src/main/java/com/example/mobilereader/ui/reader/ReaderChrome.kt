@@ -865,8 +865,6 @@ private fun ReaderProgressRows(
     Spacer(Modifier.height(6.dp))
     ProgressRow(
         label = stringResource(R.string.reader_track_book).uppercase(locale),
-        labelWidth = 48.dp,
-        valueWidth = 60.dp,
         fraction = bookFraction.coerceIn(0f, 1f),
         onSeek = onSeekBook,
         colors = colors,
@@ -1032,22 +1030,35 @@ private fun ProgressRow(
         val locale = LocalConfiguration.current.locales[0]
         val integerFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
         val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
-        val leftWord = stringResource(R.string.reader_percent_left)
+        val remainingTemplate = stringResource(R.string.reader_percent_left, "\u0000")
+        val placeholderIndex = remainingTemplate.indexOf('\u0000')
         Text(
             text = buildAnnotatedString {
                 if (!showValue) {
                     withStyle(SpanStyle(color = colors.secondaryText)) { append("…") }
                     return@buildAnnotatedString
                 }
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
-                    append(
-                        pagesLeftOf?.let { integerFormat.format(it(shown)) }
-                            ?: percentFormat.format(1f - shown),
-                    )
-                }
-                withStyle(SpanStyle(color = colors.secondaryText)) {
-                    append(" ")
-                    append(leftWord)
+                val formattedValue = pagesLeftOf?.let { integerFormat.format(it(shown)) }
+                    ?: percentFormat.format(1f - shown)
+                        .replace("\u00A0%", "%")
+                        .replace("\u202F%", "%")
+                        .replace(" %", "%")
+                if (placeholderIndex >= 0) {
+                    val prefix = remainingTemplate.substring(0, placeholderIndex)
+                    val suffix = remainingTemplate.substring(placeholderIndex + 1)
+                    if (prefix.isNotEmpty()) {
+                        withStyle(SpanStyle(color = colors.secondaryText)) { append(prefix) }
+                    }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
+                        append(formattedValue)
+                    }
+                    if (suffix.isNotEmpty()) {
+                        withStyle(SpanStyle(color = colors.secondaryText)) { append(suffix) }
+                    }
+                } else {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
+                        append(formattedValue)
+                    }
                 }
             },
             style = MaterialTheme.typography.labelLarge,
