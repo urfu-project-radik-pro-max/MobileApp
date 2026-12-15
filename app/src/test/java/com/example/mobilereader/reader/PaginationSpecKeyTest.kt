@@ -133,6 +133,26 @@ class PaginationSpecKeyTest {
         )
     }
 
+    @Test
+    fun `large font files detect byte edits in head middle and tail`() {
+        val font = temp.newFile("large.ttf")
+        val bytes = ByteArray(40_000) { (it % 127).toByte() }
+        font.writeBytes(bytes)
+        val face = BookFont("large serif", font.absolutePath, bold = false, italic = false)
+        val baseSig = embeddedFontSignature(listOf(face))
+
+        fun mutateAt(index: Int): String {
+            val mutated = bytes.copyOf()
+            mutated[index] = (mutated[index].toInt() xor 0x5A).toByte()
+            font.writeBytes(mutated)
+            return embeddedFontSignature(listOf(face))
+        }
+
+        assertNotEquals(baseSig, mutateAt(100))
+        assertNotEquals(baseSig, mutateAt(20_000))
+        assertNotEquals(baseSig, mutateAt(39_900))
+    }
+
     private fun keyForEmbeddedFonts(signature: String): String = PaginationSpec(
         contentWidthPx = 800,
         contentHeightPx = 1_200,

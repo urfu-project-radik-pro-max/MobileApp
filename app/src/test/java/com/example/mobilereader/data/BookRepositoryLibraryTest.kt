@@ -457,6 +457,68 @@ class BookRepositoryLibraryTest {
         assertTrue(sources.persistedReads().isEmpty())
     }
 
+    @Test
+    fun importAndActivateAllowsImmediateOpenWithoutReopeningDeletedOrCorruptSource() = runTest {
+        val epub = temp.newFile("immediate.epub").also { writeEpub(it, "Immediate content.") }
+        val uri = sources.register(epub)
+        val repository = repository()
+
+        val imported = repository.importAndActivateEpub(uri, ReaderSettings(fontSizeSp = 21f, centerHeadings = true))
+        assertEquals("${imported.id}.epub", imported.fileName)
+        assertEquals(21f, imported.readerSettings?.fontSizeSp)
+        assertEquals(false, imported.readerSettings?.centerHeadings)
+        assertTrue(File(temp.root, "books/${imported.id}.epub").isFile)
+        assertTrue(repository.readerCoverFileFor(imported)?.isFile == true)
+
+        val opensBefore = sources.openCount
+        val opened = repository.openBook(imported.id, ReaderSettings())
+        assertEquals(opensBefore + 1, sources.openCount)
+        assertEquals(1, opened.content.chapters.size)
+    }
+
+    @Test
+    fun rapidSettingsUpdatesDoNotOverwriteEachOtherAndKeepCenterHeadingsFalse() = runTest {
+        val repository = repository()
+        val book = repository.importEpub(epub("settings.epub", "Settings text."))
+
+        val jobs = listOf(
+            async(Dispatchers.Default) {
+                repository.updateReaderSettings(book.id, ReaderSettings()) {
+                    it.copy(fontSizeSp = 24f, centerHeadings = true)
+                }
+            },
+            async(Dispatchers.Default) {
+                repository.updateReaderSettings(book.id, ReaderSettings()) {
+                    it.copy(lineHeight = 1.9f, showPageCount = false)
+                }
+            },
+        )
+        jobs.awaitAll()
+
+        val saved = requireNotNull(repository.bookById(book.id)?.readerSettings)
+        assertEquals(24f, saved.fontSizeSp, 0.001f)
+        assertEquals(1.9f, saved.lineHeight, 0.001f)
+        assertFalse(saved.showPageCount)
+        assertFalse(saved.centerHeadings)
+    }
+
+    @Test
+    fun rapidToggleBookmarkDoesNotCreateDuplicates() = runTest {
+        val repository = repository()
+        val book = repository.importEpub(epub("bookmarks.epub", "Bookmark text."))
+        val pos = BookTextPosition(0, 1, 0, "Bookmark")
+        val b1 = Bookmark("b1", 1, 0, "Bookmark", 1L, textPosition = pos)
+        val b2 = Bookmark("b2", 1, 0, "Bookmark", 2L, textPosition = pos)
+
+        repository.toggleBookmark(book.id, b1) { existing -> existing.textPosition == pos }
+        repository.toggleBookmark(book.id, b2) { existing -> existing.textPosition == pos }
+
+        assertTrue(repository.bookById(book.id)?.bookmarks.orEmpty().isEmpty())
+
+        repository.toggleBookmark(book.id, b1) { existing -> existing.textPosition == pos }
+        assertEquals(1, repository.bookById(book.id)?.bookmarks.orEmpty().size)
+    }
+
     private fun epub(fileName: String, text: String): String =
         sources.register(temp.newFile(fileName).also { writeEpub(it, text) })
 

@@ -1,10 +1,14 @@
 package com.example.mobilereader.reader
 
 import androidx.compose.ui.text.AnnotatedString
+import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.data.model.TableCell
 import com.example.mobilereader.data.model.TableRow
 import com.example.mobilereader.data.parser.InlineTextBuilder
 import com.example.mobilereader.ui.reader.TableGrid
+import com.example.mobilereader.ui.reader.TableLayout
+import com.example.mobilereader.ui.reader.computeTablePlacements
+import com.example.mobilereader.ui.reader.computeTableSliceHeight
 import com.example.mobilereader.ui.reader.tableCellInlineContent
 import com.example.mobilereader.ui.reader.tableCellMinIntrinsicWidthPx
 import com.example.mobilereader.ui.reader.tableCellPlaceholders
@@ -207,5 +211,37 @@ class TableGridTest {
 
 
         assertTrue(measurements <= 1_003)
+    }
+
+    @Test
+    fun `table placements clamp invalid ranges handle empty tables and mark repeated headers`() {
+        val emptyTable = ContentElement.Table(emptyList())
+        val emptyLayout = TableLayout(TableGrid.build(emptyTable.rows), intArrayOf(100), IntArray(0), 1f)
+        assertTrue(computeTablePlacements(emptyTable, emptyLayout, 0, 1, headerRepeated = true).isEmpty())
+        assertEquals(0, computeTableSliceHeight(emptyTable, emptyLayout, 0, 1, headerRepeated = true))
+
+        val table = ContentElement.Table(
+            rows = listOf(
+                TableRow(listOf(TableCell(AnnotatedString("H"), header = true)), isHeader = true),
+                TableRow(listOf(TableCell(AnnotatedString("R1"), rowSpan = 3)), isHeader = false),
+                TableRow(listOf(TableCell(AnnotatedString("R2"))), isHeader = false),
+            ),
+        )
+        val layout = TableLayout(
+            grid = TableGrid.build(table.rows),
+            colWidthsPx = intArrayOf(120),
+            rowHeightsPx = intArrayOf(20, 30, 40),
+            fontScale = 1f,
+        )
+
+        val placements = computeTablePlacements(table, layout, rowStart = 1, rowEnd = 99, headerRepeated = true)
+        assertEquals(3, placements.size)
+        assertTrue(placements[0].isRepeatedHeader)
+        assertEquals(0, placements[0].row)
+        assertEquals(20, placements[0].height)
+        assertFalse(placements[1].isRepeatedHeader)
+        assertEquals(70, placements[1].height)
+        assertFalse(placements[2].isRepeatedHeader)
+        assertEquals(90, computeTableSliceHeight(table, layout, rowStart = 1, rowEnd = 99, headerRepeated = true))
     }
 }

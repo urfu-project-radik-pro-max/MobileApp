@@ -122,4 +122,18 @@ class ReaderNavigationPolicyTest {
         assertEquals(13, ReaderNavigationPolicy.progressTargetIndex(0.25f, 10, 20))
         assertEquals(10, ReaderNavigationPolicy.progressTargetIndex(Float.NaN, 10, 20))
     }
+
+    @Test
+    fun `chapter start pages select first page when opening element spans multiple pages`() {
+        val pages = listOf(
+            BookPage(emptyList(), firstItemIndex = 0, firstCharOffset = 0),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 0),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 150),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 310),
+            BookPage(emptyList(), firstItemIndex = 8, firstCharOffset = 0),
+        )
+
+        val chapterStarts = ReaderNavigationPolicy.chapterStartPages(pages, listOf(0, 4, 8))
+        assertEquals(listOf(0, 1, 4), chapterStarts)
+    }
 }

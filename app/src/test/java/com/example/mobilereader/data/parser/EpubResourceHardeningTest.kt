@@ -2,8 +2,14 @@ package com.example.mobilereader.data.parser
 
 import com.example.mobilereader.data.model.BlockAlign
 import com.example.mobilereader.data.model.ContentElement
+import com.example.mobilereader.ui.reader.BookPage
+import com.example.mobilereader.ui.reader.PagePart
+import com.example.mobilereader.ui.reader.PaginationCache
+import com.example.mobilereader.ui.reader.ReaderItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -365,6 +371,97 @@ class EpubResourceHardeningTest {
                 )
             }.kind,
         )
+    }
+
+    @Test
+    fun `byte-identical inline svg keeps mtime and pagination cache hit while changed svg invalidates`() {
+        val dir = temp.newFolder("svg-stability")
+        val svgA = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10'/></svg>"
+        val pathA = requireNotNull(EpubParser.writeInlineSvg(svgA, dir, mutableMapOf()))
+        val fileA = File(pathA)
+        assertTrue(fileA.setLastModified(1_000_000L))
+        val mtimeBefore = fileA.lastModified()
+
+        val items = listOf(ReaderItem(0, ContentElement.Image(pathA)))
+        val pages = listOf(
+            BookPage(
+                parts = listOf(PagePart(0, items.single().element, imageHeightPx = 100, imageWidthPx = 100)),
+                firstItemIndex = 0,
+            ),
+        )
+        val cacheFile = temp.newFile("svg-pages.json")
+        PaginationCache.save(cacheFile, "layout", items, pages)
+
+        val reopenedPath = requireNotNull(EpubParser.writeInlineSvg(svgA, dir, mutableMapOf()))
+        assertEquals(pathA, reopenedPath)
+        assertEquals(mtimeBefore, File(reopenedPath).lastModified())
+        assertNotNull(PaginationCache.load(cacheFile, "layout", items))
+
+        val svgB = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'><rect width='20' height='10'/></svg>"
+        val pathB = requireNotNull(EpubParser.writeInlineSvg(svgB, dir, mutableMapOf()))
+        assertNotEquals(pathA, pathB)
+        assertNull(
+            PaginationCache.load(
+                cacheFile,
+                "layout",
+                listOf(ReaderItem(0, ContentElement.Image(pathB))),
+            ),
+        )
+    }
+
+    @Test
+    fun `zero-byte cached image is deleted and re-extracted for optional and required resources`() {
+        val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3)
+        val epubFile = epub(
+            "zero-byte-recovery.epub",
+            listOf(
+                Doc("chapter.xhtml", html(body = "<p>Text</p><img src='pic.png'/>")),
+                Doc("page.svg", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'/>", mediaType = "image/svg+xml"),
+            ),
+            mapOf("pic.png" to png),
+        )
+        val imagesDir = temp.newFolder("zero-byte-images")
+        val initial = EpubParser.parseContent(epubFile, imagesDir)
+        val extractedImg = initial.chapters.first().elements.filterIsInstance<ContentElement.Image>().single()
+        val extractedSvg = initial.chapters.last().elements.filterIsInstance<ContentElement.Image>().single()
+
+        File(extractedImg.path).writeBytes(ByteArray(0))
+        File(extractedSvg.path).writeBytes(ByteArray(0))
+        assertEquals(0L, File(extractedImg.path).length())
+        assertEquals(0L, File(extractedSvg.path).length())
+
+        val recovered = EpubParser.parseContent(epubFile, imagesDir)
+        val recoveredImg = recovered.chapters.first().elements.filterIsInstance<ContentElement.Image>().single()
+        val recoveredSvg = recovered.chapters.last().elements.filterIsInstance<ContentElement.Image>().single()
+        assertTrue(File(recoveredImg.path).length() == png.size.toLong())
+        assertTrue(File(recoveredSvg.path).length() > 0L)
+    }
+
+    @Test
+    fun `oversized raster inside inline svg is skipped by svg embedding limits`() {
+        val smallPng = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2)
+        val bigPng = ByteArray(1024) { 0x55 }
+        val body = """
+            <p>Text</p>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+              <image href="small.png"/>
+              <image href="big.png"/>
+            </svg>
+        """.trimIndent()
+        val file = epub(
+            "svg-embed-limit.epub",
+            listOf(Doc("chapter.xhtml", html(body = body))),
+            mapOf("small.png" to smallPng, "big.png" to bigPng),
+        )
+        val limits = ReaderResourceLimits.DEFAULT.copy(
+            maxSvgEmbeddedImageBytes = 64L,
+            maxSvgEmbeddedTotalBytes = 128L,
+        )
+        val content = EpubParser.parseContent(file, temp.newFolder("svg-embed-limit-images"), limits)
+        val svgImage = content.chapters.single().elements.filterIsInstance<ContentElement.Image>().single()
+        val svgText = File(svgImage.path).readText()
+        assertTrue(svgText.contains("data:image/png;base64,"))
+        assertTrue(svgText.contains("href=\"big.png\""))
     }
 
     private class Doc(

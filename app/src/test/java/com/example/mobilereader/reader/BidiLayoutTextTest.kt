@@ -86,6 +86,32 @@ class BidiLayoutTextTest {
         assertEquals(4, bidi.sourceOffset(4))
     }
 
+    @Test
+    fun `identity bidi wrapper uses structural equality`() {
+        val a = BidiLayoutText.of(AnnotatedString("same text"))
+        val b = BidiLayoutText.of(AnnotatedString("same text"))
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test
+    fun `zero-length annotations at bidi open and close boundaries do not throw`() {
+        val source = AnnotatedString.Builder("abc").apply {
+            addStringAnnotation(BIDI_TAG, InlineBidiMode.ISOLATE_RTL.name, 1, 2)
+            addStringAnnotation("audit", "at-open", 1, 1)
+            addStringAnnotation("audit", "at-close", 2, 2)
+            addStyle(SpanStyle(fontWeight = FontWeight.Bold), 1, 1)
+            addLink(LinkAnnotation.Url("https://example.com"), 2, 2)
+        }.toAnnotatedString()
+
+        val bidi = BidiLayoutText.of(source)
+        val annotations = bidi.display.getStringAnnotations("audit", 0, bidi.display.length)
+        assertEquals(2, annotations.size)
+        assertTrue(annotations.all { it.start == it.end })
+        assertEquals(1, bidi.display.spanStyles.size)
+        assertEquals(1, bidi.display.getLinkAnnotations(0, bidi.display.length).size)
+    }
+
     private fun isBidiControl(char: Char): Boolean = char in setOf(
         '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
         '\u2066', '\u2067', '\u2068', '\u2069',
