@@ -23,6 +23,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
 
+internal data class ParsedEpub(
+    val metadata: BookMetadata,
+    val content: BookContent,
+)
+
 object EpubParser {
 
 
@@ -94,119 +99,156 @@ object EpubParser {
     fun parseMetadata(file: File): BookMetadata =
         parseMetadata(file, ReaderResourceLimits.DEFAULT)
 
-    internal fun parseMetadata(file: File, limits: ReaderResourceLimits): BookMetadata {
+    internal fun parseMetadata(file: File, limits: ReaderResourceLimits): BookMetadata =
+        openPackage(file, limits) { epubArchive, packageDocument, packageDirectory, budget ->
+            extractMetadata(epubArchive, packageDocument, packageDirectory, budget, limits)
+        }
+
+    internal fun parsePackage(
+        file: File,
+        imagesDir: File,
+        limits: ReaderResourceLimits = ReaderResourceLimits.DEFAULT,
+        checkActive: () -> Unit = {},
+    ): ParsedEpub = openPackage(file, limits, checkActive) { epubArchive, packageDocument, packageDirectory, budget ->
+        val metadata = extractMetadata(epubArchive, packageDocument, packageDirectory, budget, limits)
+        val content = extractContent(
+            epubArchive = epubArchive,
+            packageDocument = packageDocument,
+            packageDirectory = packageDirectory,
+            imagesDir = imagesDir,
+            budget = budget,
+            limits = limits,
+            checkActive = checkActive,
+        )
+        ParsedEpub(metadata = metadata, content = content)
+    }
+
+    private inline fun <T> openPackage(
+        file: File,
+        limits: ReaderResourceLimits,
+        noinline checkActive: () -> Unit = {},
+        block: (ZipFile, Document, String, ArchiveResourceBudget) -> T,
+    ): T {
         ZipFile(file).use { epubArchive ->
-            val budget = ArchiveResourceBudget(epubArchive, limits)
+            val budget = ArchiveResourceBudget(epubArchive, limits, checkActive)
             val packagePath = findOpfPath(epubArchive, budget, limits)
                 ?: throw IllegalArgumentException("Not a valid EPUB: missing OPF")
             val packageDirectory = packagePath.substringBeforeLast('/', "")
             val packageDocument = parseXml(epubArchive, packagePath, budget, limits)
+            return block(epubArchive, packageDocument, packageDirectory, budget)
+        }
+    }
 
-            val metadata = packageDocument.firstDescendantByLocalName("metadata")
-            val metadataChildren = metadata?.children().orEmpty()
-            val title = metadata?.directChildrenByLocalName("title")?.firstOrNull()?.text()?.trim()
+    private fun extractMetadata(
+        epubArchive: ZipFile,
+        packageDocument: Document,
+        packageDirectory: String,
+        budget: ArchiveResourceBudget,
+        limits: ReaderResourceLimits,
+    ): BookMetadata {
+        val metadata = packageDocument.firstDescendantByLocalName("metadata")
+        val metadataChildren = metadata?.children().orEmpty()
+        val title = metadata?.directChildrenByLocalName("title")?.firstOrNull()?.text()?.trim()
 
+        val refinements = metadata?.directChildrenByLocalName("meta").orEmpty()
+            .filter { it.hasAttr("refines") && it.hasAttr("property") }
+        fun refined(id: String, property: String): String? {
+            if (id.isEmpty()) return null
+            return refinements.firstOrNull {
+                it.attr("refines").removePrefix("#") == id &&
+                        it.attr("property").substringAfterLast(':') == property
+            }?.text()?.trim()?.takeIf { it.isNotEmpty() }
+        }
 
-            val refinements = metadata?.directChildrenByLocalName("meta").orEmpty()
-                .filter { it.hasAttr("refines") && it.hasAttr("property") }
-            fun refined(id: String, property: String): String? {
-                if (id.isEmpty()) return null
-                return refinements.firstOrNull {
-                    it.attr("refines").removePrefix("#") == id &&
-                            it.attr("property").substringAfterLast(':') == property
-                }?.text()?.trim()?.takeIf { it.isNotEmpty() }
+        val authors = mutableListOf<String>()
+        val translators = mutableListOf<String>()
+        for (creator in metadataChildren.filter { it.localName() == "creator" }) {
+            val name = creator.text().trim().takeIf { it.isNotEmpty() } ?: continue
+            val role =
+                creator.attrByLocalName("role").ifEmpty { refined(creator.id(), "role").orEmpty() }
+            when {
+                role.isEmpty() || role.equals("aut", ignoreCase = true) -> authors += name
+                role.equals("trl", ignoreCase = true) -> translators += name
+                else -> Unit
             }
+        }
+        for (contributor in metadataChildren.filter { it.localName() == "contributor" }) {
+            val name = contributor.text().trim().takeIf { it.isNotEmpty() } ?: continue
+            val role = contributor.attrByLocalName("role")
+                .ifEmpty { refined(contributor.id(), "role").orEmpty() }
+            if (role.equals("trl", ignoreCase = true)) translators += name
+        }
 
-            val authors = mutableListOf<String>()
-            val translators = mutableListOf<String>()
-            for (creator in metadataChildren.filter { it.localName() == "creator" }) {
-                val name = creator.text().trim().takeIf { it.isNotEmpty() } ?: continue
-                val role =
-                    creator.attrByLocalName("role").ifEmpty { refined(creator.id(), "role").orEmpty() }
-                when {
-                    role.isEmpty() || role.equals("aut", ignoreCase = true) -> authors += name
-                    role.equals("trl", ignoreCase = true) -> translators += name
-                    else -> Unit
-                }
+        var isbn: String? = null
+        for (identifier in metadataChildren.filter { it.localName() == "identifier" }) {
+            val text = identifier.text().trim().takeIf { it.isNotEmpty() } ?: continue
+            isbn = when {
+                identifier.attrByLocalName("scheme").equals("ISBN", ignoreCase = true) -> text
+                text.startsWith("urn:isbn:", ignoreCase = true) ->
+                    text.substringAfterLast(':').trim()
+
+                looksLikeIsbn(text) -> text
+                else -> null
+            } ?: continue
+            break
+        }
+
+        var series: String? = null
+        var seriesNumber: Float? = null
+        val metaNodes = metadataChildren.filter { it.localName() == "meta" }
+        metaNodes.firstOrNull { it.attr("name") == "calibre:series" }
+            ?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { name ->
+                series = name
+                seriesNumber = metaNodes
+                    .firstOrNull { it.attr("name") == "calibre:series_index" }
+                    ?.attr("content")?.trim()?.toFloatOrNull()
             }
-            for (contributor in metadataChildren.filter { it.localName() == "contributor" }) {
-                val name = contributor.text().trim().takeIf { it.isNotEmpty() } ?: continue
-                val role = contributor.attrByLocalName("role")
-                    .ifEmpty { refined(contributor.id(), "role").orEmpty() }
-                if (role.equals("trl", ignoreCase = true)) translators += name
-            }
-
-            var isbn: String? = null
-            for (identifier in metadataChildren.filter { it.localName() == "identifier" }) {
-                val text = identifier.text().trim().takeIf { it.isNotEmpty() } ?: continue
-                isbn = when {
-                    identifier.attrByLocalName("scheme").equals("ISBN", ignoreCase = true) -> text
-                    text.startsWith("urn:isbn:", ignoreCase = true) ->
-                        text.substringAfterLast(':').trim()
-
-                    looksLikeIsbn(text) -> text
-                    else -> null
-                } ?: continue
+        if (series == null) {
+            for (meta in metaNodes.filter { it.attr("property") == "belongs-to-collection" }) {
+                val type = refined(meta.id(), "collection-type")
+                if (type != null && !type.equals("series", ignoreCase = true)) continue
+                val name = meta.text().trim().takeIf { it.isNotEmpty() } ?: continue
+                series = name
+                seriesNumber = refined(meta.id(), "group-position")?.toFloatOrNull()
                 break
             }
-
-            var series: String? = null
-            var seriesNumber: Float? = null
-            val metaNodes = metadataChildren.filter { it.localName() == "meta" }
-            metaNodes.firstOrNull { it.attr("name") == "calibre:series" }
-                ?.attr("content")?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { name ->
-                    series = name
-                    seriesNumber = metaNodes
-                        .firstOrNull { it.attr("name") == "calibre:series_index" }
-                        ?.attr("content")?.trim()?.toFloatOrNull()
-                }
-            if (series == null) {
-                for (meta in metaNodes.filter { it.attr("property") == "belongs-to-collection" }) {
-                    val type = refined(meta.id(), "collection-type")
-                    if (type != null && !type.equals("series", ignoreCase = true)) continue
-                    val name = meta.text().trim().takeIf { it.isNotEmpty() } ?: continue
-                    series = name
-                    seriesNumber = refined(meta.id(), "group-position")?.toFloatOrNull()
-                    break
-                }
-            }
-
-            val items = manifestItems(packageDocument)
-            val coverPath = findCoverPath(
-                epubArchive,
-                packageDocument,
-                items,
-                packageDirectory,
-                budget,
-                limits,
-            )
-            val coverBytes = coverPath
-                ?.let { zipEntry(epubArchive, it) }
-                ?.let { budget.readOptional(it, limits.maxCoverBytes, "EPUB cover") }
-
-            return BookMetadata(
-                title = title,
-                author = authors.firstOrNull(),
-                coverBytes = coverBytes,
-                authors = authors,
-                genres = metadataChildren.filter { it.localName() == "subject" }
-                    .map { it.text().trim() }.filter { it.isNotEmpty() },
-                series = series,
-                seriesNumber = seriesNumber,
-                publisher = metadataChildren.firstOrNull { it.localName() == "publisher" }?.text()
-                    ?.trim()?.takeIf { it.isNotEmpty() },
-                year = metadataChildren.firstOrNull { it.localName() == "date" }?.text()
-                    ?.let { Regex("""\d{4}""").find(it)?.value },
-                isbn = isbn,
-                translators = translators,
-
-                description = metadataChildren.firstOrNull { it.localName() == "description" }?.text()
-                    ?.let { Jsoup.parse(it).text().trim() }?.takeIf { it.isNotEmpty() },
-                language = metadataChildren.firstOrNull { it.localName() == "language" }?.text()
-                    ?.trim()?.takeIf { it.isNotEmpty() },
-            )
         }
+
+        val items = manifestItems(packageDocument)
+        val coverPath = findCoverPath(
+            epubArchive,
+            packageDocument,
+            items,
+            packageDirectory,
+            budget,
+            limits,
+        )
+        val coverBytes = coverPath
+            ?.let { zipEntry(epubArchive, it) }
+            ?.let { budget.readOptional(it, limits.maxCoverBytes, "EPUB cover") }
+
+        return BookMetadata(
+            title = title,
+            author = authors.firstOrNull(),
+            coverBytes = coverBytes,
+            authors = authors,
+            genres = metadataChildren.filter { it.localName() == "subject" }
+                .map { it.text().trim() }.filter { it.isNotEmpty() },
+            series = series,
+            seriesNumber = seriesNumber,
+            publisher = metadataChildren.firstOrNull { it.localName() == "publisher" }?.text()
+                ?.trim()?.takeIf { it.isNotEmpty() },
+            year = metadataChildren.firstOrNull { it.localName() == "date" }?.text()
+                ?.let { Regex("""\d{4}""").find(it)?.value },
+            isbn = isbn,
+            translators = translators,
+
+            description = metadataChildren.firstOrNull { it.localName() == "description" }?.text()
+                ?.let { Jsoup.parse(it).text().trim() }?.takeIf { it.isNotEmpty() },
+            language = metadataChildren.firstOrNull { it.localName() == "language" }?.text()
+                ?.trim()?.takeIf { it.isNotEmpty() },
+        )
     }
 
 
@@ -226,64 +268,79 @@ object EpubParser {
         file: File,
         imagesDir: File,
         limits: ReaderResourceLimits,
+        checkActive: () -> Unit = {},
+    ): BookContent = openPackage(file, limits, checkActive) { epubArchive, packageDocument, packageDirectory, budget ->
+        extractContent(
+            epubArchive = epubArchive,
+            packageDocument = packageDocument,
+            packageDirectory = packageDirectory,
+            imagesDir = imagesDir,
+            budget = budget,
+            limits = limits,
+            checkActive = checkActive,
+        )
+    }
+
+    private fun extractContent(
+        epubArchive: ZipFile,
+        packageDocument: Document,
+        packageDirectory: String,
+        imagesDir: File,
+        budget: ArchiveResourceBudget,
+        limits: ReaderResourceLimits,
+        checkActive: () -> Unit,
     ): BookContent {
-        ZipFile(file).use { epubArchive ->
-            val budget = ArchiveResourceBudget(epubArchive, limits)
-            val packagePath = findOpfPath(epubArchive, budget, limits)
-                ?: throw IllegalArgumentException("Not a valid EPUB: missing OPF")
-            val packageDirectory = packagePath.substringBeforeLast('/', "")
-            val packageDocument = parseXml(epubArchive, packagePath, budget, limits)
+        val items = manifestItems(packageDocument)
+        val toc =
+            chapterTitles(epubArchive, packageDocument, items, packageDirectory, budget, limits)
+        val titlesByPath = toc.byPath
+        val pageProgression = EpubPageProgressionParser.parsePageProgression(packageDocument)
+        val metadata = packageDocument.firstDescendantByLocalName("metadata")
+        val metadataLanguage = LanguageTag.normalize(
+            metadata?.directChildrenByLocalName("language")?.firstOrNull()?.text(),
+        )
+        val fb2EpubConversion = metadata?.directChildrenByLocalName("meta").orEmpty().any {
+            it.attr("name").equals("FB2EPUB.version", ignoreCase = true)
+        }
 
-            val items = manifestItems(packageDocument)
-            val toc =
-                chapterTitles(epubArchive, packageDocument, items, packageDirectory, budget, limits)
-            val titlesByPath = toc.byPath
-            val pageProgression = EpubPageProgressionParser.parsePageProgression(packageDocument)
-            val metadata = packageDocument.firstDescendantByLocalName("metadata")
-            val metadataLanguage = LanguageTag.normalize(
-                metadata?.directChildrenByLocalName("language")?.firstOrNull()?.text(),
-            )
-            val fb2EpubConversion = metadata?.directChildrenByLocalName("meta").orEmpty().any {
-                it.attr("name").equals("FB2EPUB.version", ignoreCase = true)
-            }
+        val chapters = mutableListOf<Chapter>()
+        val linkedDocuments = linkedMapOf<String, LinkedDocument>()
+        val extractedImages = mutableMapOf<String, String>()
+        val inlineSvgs = mutableMapOf<String, String>()
 
-            val chapters = mutableListOf<Chapter>()
-            val linkedDocuments = linkedMapOf<String, LinkedDocument>()
-            val extractedImages = mutableMapOf<String, String>()
-            val inlineSvgs = mutableMapOf<String, String>()
+        val anchorLocations = mutableMapOf<String, Pair<Int, Int>>()
 
-            val anchorLocations = mutableMapOf<String, Pair<Int, Int>>()
+        val fileLocations = mutableMapOf<String, Pair<Int, Int>>()
 
-            val fileLocations = mutableMapOf<String, Pair<Int, Int>>()
-
-            val linkedLocations = mutableMapOf<String, LinkedDocumentTarget>()
-            val linkTargets = mutableSetOf<String>()
-            val noteTargets = mutableSetOf<String>()
-            val exactNoteDocuments = mutableMapOf<String, NoteDocument>()
-            val cssCache = mutableMapOf<String, String?>()
-            val resolverCache = mutableMapOf<String, CssResolver>()
-            val cssBudget = EpubCssBudget(limits)
-            val htmlExpansionBudget = HtmlExpansionBudget(
-                maxGeneratedRunChars = limits.maxHtmlGeneratedRunChars,
-                maxGeneratedTotalChars = limits.maxHtmlGeneratedTotalChars,
-            )
-            val fonts = mutableMapOf<String, BookFont>()
+        val linkedLocations = mutableMapOf<String, LinkedDocumentTarget>()
+        val linkTargets = mutableSetOf<String>()
+        val noteTargets = mutableSetOf<String>()
+        val exactNoteDocuments = mutableMapOf<String, NoteDocument>()
+        val cssCache = mutableMapOf<String, String?>()
+        val resolverCache = mutableMapOf<String, CssResolver>()
+        val cssBudget = EpubCssBudget(limits)
+        val htmlExpansionBudget = HtmlExpansionBudget(
+            maxGeneratedRunChars = limits.maxHtmlGeneratedRunChars,
+            maxGeneratedTotalChars = limits.maxHtmlGeneratedTotalChars,
+        )
+        val fonts = mutableMapOf<String, BookFont>()
 
 
-            val encryption = parseEncryption(epubArchive, budget, limits)
+        val encryption = parseEncryption(epubArchive, budget, limits)
 
-            val spine = spineItems(packageDocument, items)
+        val spine = spineItems(packageDocument, items)
 
 
-            val linearPaths = spine.asSequence()
-                .filter { it.linear }
-                .map { resolvePath(packageDirectory, it.item.href) }
-                .toSet()
-            val processedLinkedPaths = mutableSetOf<String>()
-            var firstEmptyLinearChapter: String? = null
-            for (spineItem in spine) {
-                val item = spineItem.item
-                val chapterPath = resolvePath(packageDirectory, item.href)
+        val linearPaths = spine.asSequence()
+            .filter { it.linear }
+            .map { resolvePath(packageDirectory, it.item.href) }
+            .toSet()
+        val processedLinkedPaths = mutableSetOf<String>()
+        var firstEmptyLinearChapter: String? = null
+        for (spineItem in spine) {
+            checkActive()
+            val item = spineItem.item
+            val chapterPath = resolvePath(packageDirectory, item.href)
 
 
                 if (!spineItem.linear && chapterPath in linearPaths) continue
@@ -418,6 +475,9 @@ object EpubParser {
                     css = resolver,
                     resolveInlineSvg = { markup -> writeInlineSvg(markup, imagesDir, inlineSvgs) },
                     expansionBudget = htmlExpansionBudget,
+                    maxSvgEmbeddedImageBytes = limits.maxSvgEmbeddedImageBytes,
+                    maxSvgEmbeddedTotalBytes = limits.maxSvgEmbeddedTotalBytes,
+                    maxInlineSvgChars = limits.maxInlineSvgChars,
                 )
                 var mapper = newMapper()
                 var elements: List<ContentElement>
@@ -618,7 +678,6 @@ object EpubParser {
                 navigation = navigation,
                 pageProgression = pageProgression,
             )
-        }
     }
 
 
@@ -1066,13 +1125,14 @@ object EpubParser {
             if (bytes.size.toLong() > limits.maxFontBytes) continue
             if (!looksLikeFont(bytes)) continue
             imagesDir.mkdirs()
-
-
-            val partial = File(target.parentFile, target.name + ".tmp")
-            partial.writeBytes(bytes)
-            if (!partial.renameTo(target)) {
-                partial.delete()
+            val partial = File.createTempFile("${target.name}.", ".tmp", imagesDir)
+            try {
+                partial.writeBytes(bytes)
+                moveFileAtomically(partial, target)
+            } catch (_: Exception) {
                 continue
+            } finally {
+                partial.delete()
             }
             out[key] = BookFont(
                 family = family,
@@ -1372,12 +1432,26 @@ object EpubParser {
     ): String? {
         cache[markup]?.let { return it }
         imagesDir.mkdirs()
+        val bytes = markup.toByteArray(Charsets.UTF_8)
         val target = File(
             imagesDir,
             resourceCacheFileName("svg_inline", markup, "inline.svg"),
         )
+        if (target.isFile &&
+            target.length() == bytes.size.toLong() &&
+            runCatching { target.readBytes().contentEquals(bytes) }.getOrDefault(false)
+        ) {
+            cache[markup] = target.absolutePath
+            return target.absolutePath
+        }
         val path = runCatching {
-            target.writeText(markup)
+            val partial = File.createTempFile("${target.name}.", ".tmp", imagesDir)
+            try {
+                partial.writeBytes(bytes)
+                moveFileAtomically(partial, target)
+            } finally {
+                partial.delete()
+            }
             target.absolutePath
         }.getOrNull() ?: return null
         cache[markup] = path
@@ -1400,17 +1474,22 @@ object EpubParser {
             resourceCacheFileName("epub", entryPath, entryPath),
         )
         if (target.exists()) {
-            if (target.length() in 1..limits.maxImageBytes) {
+            if (target.isFile && target.length() in 1L..limits.maxImageBytes) {
                 cache[entryPath] = target.absolutePath
                 return target.absolutePath
             }
-            if (required) {
-                throw ResourceLimitException(
-                    ResourceLimitKind.ENTRY_SIZE,
-                    "Cached EPUB spine image exceeds ${limits.maxImageBytes} bytes",
-                )
+            if (target.isFile && target.length() > limits.maxImageBytes) {
+                if (required) {
+                    throw ResourceLimitException(
+                        ResourceLimitKind.ENTRY_SIZE,
+                        "Cached EPUB spine image exceeds ${limits.maxImageBytes} bytes",
+                    )
+                }
+                return null
             }
-            return null
+            if (!target.delete()) {
+                return null
+            }
         }
         val copied = if (required) {
             budget.copyRequired(entry, target, limits.maxImageBytes, "EPUB spine image $entryPath")

@@ -1,5 +1,7 @@
 package com.example.mobilereader.data.translation
 
+import com.example.mobilereader.data.parser.ResourceLimitException
+import com.example.mobilereader.data.parser.readBytesBounded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -54,6 +56,10 @@ class ContextualTranslationGateway(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private companion object {
+        const val MAX_RESPONSE_BYTES = 256L * 1024L
+    }
+
     suspend fun translate(
         request: ContextualTranslationRequest,
         serverAddress: String,
@@ -96,9 +102,18 @@ class ContextualTranslationGateway(
                         connection.responseCode,
                     )
                 }
-                val responseBody = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                    reader.readText()
+                if (connection.contentLengthLong > MAX_RESPONSE_BYTES) {
+                    throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
                 }
+                val responseBytes = try {
+                    connection.inputStream.readBytesBounded(
+                        MAX_RESPONSE_BYTES,
+                        "Contextual translation response",
+                    )
+                } catch (_: ResourceLimitException) {
+                    throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
+                }
+                val responseBody = responseBytes.toString(Charsets.UTF_8)
                 val response = try {
                     json.decodeFromString<ContextualTranslationResponse>(responseBody)
                 } catch (error: Exception) {

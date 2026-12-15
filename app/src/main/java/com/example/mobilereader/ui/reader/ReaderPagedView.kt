@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -46,11 +47,14 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -68,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -148,17 +153,27 @@ internal fun PagedReader(
     val uiLayoutIsRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val footerStyle = MaterialTheme.typography.labelSmall
+    val footerTextPadding = 10.dp
+    val footerLineHeight = with(density) { footerStyle.lineHeight.toDp() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val stableInsets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
         val topPadding = stableInsets.calculateTopPadding() + 16.dp
-        val bottomPadding = stableInsets.calculateBottomPadding() + 40.dp
+        val bottomInset = stableInsets.calculateBottomPadding()
+        val footerHeight = if (settings.showPageCount) {
+            maxOf(40.dp, footerLineHeight + footerTextPadding * 2)
+        } else {
+            40.dp
+        }
+        val bottomPadding = bottomInset + footerHeight
 
         val contentWidthPx = with(density) {
             ReaderMetrics.contentWidth(maxWidth, settings.pageMargins).roundToPx()
         }
         val contentHeightPx = with(density) {
-            (maxHeight - topPadding - bottomPadding).roundToPx()
+            (constraints.maxHeight - topPadding.roundToPx() - bottomPadding.roundToPx())
+                .coerceAtLeast(1)
         }
 
         val spec = remember(
@@ -198,9 +213,6 @@ internal fun PagedReader(
         val holder by viewModel.pagination.collectAsStateWithLifecycle()
         val current = holder
         if (current == null || current.pages.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
-            }
             return@BoxWithConstraints
         }
 
@@ -217,13 +229,15 @@ internal fun PagedReader(
             val pages = current.pages
             val realPageCount = pages.size
 
-            val initialPage = pages.indexOfLast { page ->
-                page.firstItemIndex < viewModel.currentFlatIndex ||
-                    (
-                        page.firstItemIndex == viewModel.currentFlatIndex &&
-                            page.firstCharOffset <= viewModel.currentCharOffset
-                        )
-            }.coerceAtLeast(0)
+            val initialPage = remember(current.key, current.partial) {
+                pages.indexOfLast { page ->
+                    page.firstItemIndex < viewModel.currentFlatIndex ||
+                        (
+                            page.firstItemIndex == viewModel.currentFlatIndex &&
+                                page.firstCharOffset <= viewModel.currentCharOffset
+                            )
+                }.coerceAtLeast(0)
+            }
 
             val extraPages = if (current.partial) 0 else 1
             val pagerState = rememberPagerState(initialPage = initialPage) {
@@ -264,15 +278,23 @@ internal fun PagedReader(
                         .coerceIn(0f, (realPageCount - 1).coerceAtLeast(0).toFloat())
                 }.collect { livePagePosition.value = it }
             }
-            LaunchedEffect(pagerState, current.partial) {
-                if (current.partial) {
-                    snapshotFlow { pagerState.currentPage }
-                        .drop(1)
-                        .collect { page ->
-                            pages.getOrNull(page)?.let {
-                                viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
-                            }
+            LaunchedEffect(pagerState, current.key, current.partial) {
+                snapshotFlow { pagerState.currentPage }
+                    .drop(1)
+                    .collect { page ->
+                        pages.getOrNull(page)?.let {
+                            viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
                         }
+                    }
+            }
+            DisposableEffect(pagerState, current.key, current.partial) {
+                onDispose {
+                    val page = pagerState.currentPage
+                    if (page != initialPage) {
+                        pages.getOrNull(page)?.let {
+                            viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
+                        }
+                    }
                 }
             }
             LaunchedEffect(pagerState) {
@@ -491,14 +513,27 @@ internal fun PagedReader(
                 } else {
                     stringResource(R.string.reader_page_of, shownPage + 1, realPageCount)
                 }
-                Text(
-                    text = footerText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.secondaryText,
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = stableInsets.calculateBottomPadding() + 10.dp),
-                )
+                        .fillMaxWidth()
+                        .height(bottomPadding)
+                        .background(colors.background),
+                ) {
+                    Text(
+                        text = footerText,
+                        style = footerStyle,
+                        color = colors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = bottomInset + footerTextPadding,
+                        ),
+                    )
+                }
             }
         }
 
@@ -535,11 +570,12 @@ private fun PageView(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = topPadding, bottom = bottomPadding)
+            .clipToBounds()
             .then(
                 if (allowsVerticalScroll) {
                     Modifier.verticalScroll(overflowScroll)
                 } else {
-                    Modifier.clipToBounds()
+                    Modifier
                 },
             ),
     ) {
@@ -847,7 +883,7 @@ internal fun RenderPart(
                             )
                             .width(textWidth)
                             .readerHighlights(fragment, highlights),
-                        inlineContent = inlineImageContent(
+                        inlineContent = rememberInlineImageContent(
                             text = bidiText.display,
                             availableWidthPx = textWidthPx,
                             fontSizePx = with(density) { textStyle.fontSize.toPx() },
@@ -863,11 +899,23 @@ internal fun RenderPart(
                     val imageSize = if (imageWidthPx != null && imageHeightPx != null) {
                         FlowImageSize(imageWidthPx, imageHeightPx)
                     } else {
+                        val probedAspectRatio by produceState<Float?>(
+                            initialValue = cachedImageAspectRatio(element.path),
+                            element.path,
+                        ) {
+                            if (value == null) {
+                                value = withContext(Dispatchers.IO) {
+                                    imageAspectRatio(element.path)
+                                }
+                            }
+                        }
                         flowImageSizePx(
                             element = element,
                             contentWidthPx = contentWidthPx,
                             fontSizePx = with(density) { fontSize.sp.toPx() },
                             maxHeightPx = maximumHeightPx,
+                            probeIfMissing = false,
+                            aspectRatioOverride = probedAspectRatio,
                         )
                     }
                     Box(
@@ -914,27 +962,35 @@ internal fun RenderPart(
                 )
 
                 is ContentElement.Table -> {
-                    val tableMeasurer = rememberTextMeasurer(cacheSize = 0)
-                    val layout = tableLayout ?: remember(
-                        element,
-                        contentWidthPx,
-                        density.density,
-                        density.fontScale,
-                        settings,
-                        fontSize,
-                        language,
-                        bookFonts,
-                    ) {
-                        measureTableLayout(
+                    val layout = if (tableLayout != null) {
+                        tableLayout
+                    } else {
+                        val tableMeasurer = rememberTextMeasurer(cacheSize = 0)
+                        val measured by produceState<TableLayout?>(
+                            initialValue = null,
                             element,
-                            tableMeasurer,
-                            density,
+                            contentWidthPx,
+                            density.density,
+                            density.fontScale,
                             settings,
                             fontSize,
-                            contentWidthPx,
                             language,
                             bookFonts,
-                        )
+                        ) {
+                            value = withContext(Dispatchers.Default) {
+                                measureTableLayout(
+                                    element,
+                                    tableMeasurer,
+                                    density,
+                                    settings,
+                                    fontSize,
+                                    contentWidthPx,
+                                    language,
+                                    bookFonts,
+                                )
+                            }
+                        }
+                        measured ?: return@Box
                     }
                     TableBlock(
                         table = element,

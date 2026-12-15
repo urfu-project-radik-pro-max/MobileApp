@@ -219,7 +219,7 @@ fun ReaderSearchOverlay(
             when {
                 current != null && current.query == trimmed && current.matches.isEmpty() -> {
                     if (pageQuery == null) {
-                        item(key = "empty") {
+                        item(key = "empty", contentType = "empty") {
                             SearchHint(
                                 text = stringResource(R.string.reader_search_empty, trimmed),
                                 colors = colors,
@@ -229,7 +229,7 @@ fun ReaderSearchOverlay(
                 }
 
                 current != null -> {
-                    item(key = "count") {
+                    item(key = "count", contentType = "count") {
                         val count = pluralStringResource(
                             R.plurals.reader_search_matches,
                             current.totalCount,
@@ -250,7 +250,11 @@ fun ReaderSearchOverlay(
                             modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp),
                         )
                     }
-                    itemsIndexed(current.matches) { index, match ->
+                    itemsIndexed(
+                        items = current.matches,
+                        key = { index, match -> "${match.itemIndex}:${match.charStart}:$index" },
+                        contentType = { _, _ -> "match" },
+                    ) { index, match ->
                         SearchResultRow(
                             match = match,
                             chapterTitle = chapterTitles.getOrNull(match.chapterIndex),
@@ -265,7 +269,7 @@ fun ReaderSearchOverlay(
                 }
 
                 trimmed.length < 2 && pageQuery == null -> {
-                    item(key = "idle") {
+                    item(key = "idle", contentType = "idle") {
                         SearchHint(
                             text = stringResource(R.string.reader_search_hint),
                             colors = colors,

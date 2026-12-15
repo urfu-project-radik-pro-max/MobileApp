@@ -42,7 +42,7 @@ import com.example.mobilereader.R
 import com.example.mobilereader.ui.reader.selection.PillSide
 import com.example.mobilereader.ui.reader.selection.SelectionController
 import com.example.mobilereader.ui.reader.selection.SelectionHitRules
-import com.example.mobilereader.ui.reader.selection.rememberFrameTicker
+import com.example.mobilereader.ui.reader.selection.rememberActiveSurfaceFrameTicker
 import com.example.mobilereader.ui.reader.selection.rememberSelectionOnScreen
 
 
@@ -67,7 +67,7 @@ fun SelectionToolbar(
     if (!controller.active || controller.dragging) return
 
     val onScreen = rememberSelectionOnScreen(controller)
-    val frame = rememberFrameTicker()
+    val frame = rememberActiveSurfaceFrameTicker(controller)
     val density = LocalDensity.current
     var pill by remember { mutableStateOf(IntSize.Zero) }
 
@@ -104,8 +104,8 @@ fun SelectionToolbar(
             modifier = Modifier
                 .onSizeChanged { pill = it }
                 .graphicsLayer {
-
-
+                    controller.selection
+                    controller.layoutRevision
                     frame.longValue
                     val bounds = controller.toolbarBounds()
 

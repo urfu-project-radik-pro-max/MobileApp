@@ -314,7 +314,7 @@ private fun ReaderContent(
     LaunchedEffect(returnTimeout) { viewModel.setReturnTimeoutMillis(returnTimeout) }
     val navigationBackAvailable = navigationReturnLocation != null
     val pagination by viewModel.pagination.collectAsStateWithLifecycle()
-    val paginationReady = pagination != null
+    val paginationReady = pagination?.pages?.isNotEmpty() == true
 
     LaunchedEffect(readerTutorialPending, tutorialStep, tutorialDismissedForVisit, paginationReady) {
         if (ReaderTutorialController.shouldAutoStart(
@@ -691,7 +691,7 @@ private fun ReaderContent(
             panelFraction = { panelFraction.floatValue },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height },
+                .onSizeChanged { if (topBarHeightPx != it.height) topBarHeightPx = it.height },
         )
 
         ReaderBottomChrome(
@@ -725,7 +725,7 @@ private fun ReaderContent(
             highlighted = tutorialStep == ReaderTutorialStep.BOTTOM_CONTROLS ||
                 tutorialStep == ReaderTutorialStep.READING_SETTINGS ||
                 tutorialStep == ReaderTutorialStep.TRANSLATION_SETTINGS,
-            onBarHeightChanged = { bottomBarHeightPx = it },
+            onBarHeightChanged = { if (bottomBarHeightPx != it) bottomBarHeightPx = it },
             viewModel = viewModel,
             closeSignal = closeBottomPanelSignal,
             onSettingsOpen = {
@@ -1012,7 +1012,10 @@ private fun ReaderSelectionSurface(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onPlaced { selection.space = it }
+            .onPlaced {
+                selection.space = it
+                selection.notifyGeometryChanged()
+            }
             .pointerInput(selection) { bookSelectionGestures(selection, haptics) }
             .magnifier(sourceCenter = { selection.magnifierSource() }),
     ) {
@@ -1079,9 +1082,9 @@ private fun ReaderSectionOverlay(
                     ready = ready,
                     book = liveBook,
                     currentChapter = ready.chapterAt(displayedIndex),
-                    chapterStartPages = searchPages?.map { it.firstItemIndex }?.let { pageStarts ->
-                        ready.chapterStarts.map { start ->
-                            pageStarts.indexOfLast { it <= start }.coerceAtLeast(0)
+                    chapterStartPages = remember(searchPages, ready) {
+                        searchPages?.takeIf { it.isNotEmpty() }?.let { pages ->
+                            ReaderNavigationPolicy.chapterStartPages(pages, ready.chapterStarts)
                         }
                     },
                     section = section,
@@ -1174,9 +1177,7 @@ private fun BoxScope.ReaderBottomChrome(
         if (fullPages.isNullOrEmpty()) {
             null
         } else {
-            ready.chapterStarts.map { start ->
-                fullPages.indexOfLast { page -> page.firstItemIndex <= start }.coerceAtLeast(0)
-            }
+            ReaderNavigationPolicy.chapterStartPages(fullPages, ready.chapterStarts)
         }
     }
     val pagesReady = pageInfo != null && chapterStartPages != null

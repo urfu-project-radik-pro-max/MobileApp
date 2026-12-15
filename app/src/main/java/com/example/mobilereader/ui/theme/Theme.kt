@@ -90,20 +90,16 @@ fun MobileReaderTheme(
 
 @Composable
 fun appColorSchemeFor(theme: AppTheme, dynamicColor: Boolean): ColorScheme {
+    if (!dynamicColor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        return colorSchemeFor(theme)
+    }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     return remember(theme, dynamicColor, context, configuration) {
-        val dynamicScheme = if (
-            dynamicColor &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        ) {
-            if (theme.isDark()) {
-                dynamicDarkColorScheme(context)
-            } else {
-                dynamicLightColorScheme(context)
-            }
+        val dynamicScheme = if (theme.isDark()) {
+            dynamicDarkColorScheme(context)
         } else {
-            null
+            dynamicLightColorScheme(context)
         }
         resolveAppColorScheme(theme, dynamicScheme)
     }

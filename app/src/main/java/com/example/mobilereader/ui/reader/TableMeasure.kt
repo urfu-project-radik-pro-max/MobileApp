@@ -64,6 +64,21 @@ fun measureTableLayout(
     val columnCount = grid.columnCount.coerceAtLeast(1)
     val defaultCellPadPx = ReaderMetrics.tableCellPadding.roundToPx()
     val availablePx = contentWidthPx.coerceAtLeast(1)
+    if (table.rows.isEmpty()) {
+        return@with TableLayout(grid, IntArray(columnCount), IntArray(0), 1f)
+    }
+
+    val preparedBidi = Array(table.rows.size) { r ->
+        val cells = table.rows[r].cells
+        Array(cells.size) { ci -> BidiLayoutText.of(cells[ci].text) }
+    }
+    val preparedWordRuns = Array(table.rows.size) { r ->
+        val cells = table.rows[r].cells
+        Array(cells.size) { ci ->
+            val text = cells[ci].text.text
+            if (text.isEmpty()) emptyList() else NON_WHITESPACE_RUN.findAll(text).toList()
+        }
+    }
 
     class SpanIntrinsic(val col: Int, val span: Int, val minPx: Int, val maxPx: Int)
 
@@ -83,7 +98,7 @@ fun measureTableLayout(
                     settings, fontSize, scale, cell.header, language,
                     table.block, cell.block, bookFonts,
                 )
-                val bidiCell = BidiLayoutText.of(cell.text)
+                val bidiCell = preparedBidi[r][ci]
                 val maxIntrinsic = measurer
                     .measure(
                         bidiCell.display,
@@ -101,6 +116,7 @@ fun measureTableLayout(
                     text = cell.text,
                     availableWidthPx = (availablePx - padding.left - padding.right).coerceAtLeast(1),
                     fontSizePx = style.fontSize.toPx(),
+                    precomputedRuns = preparedWordRuns[r][ci],
                 ) { run, placeholders ->
                     val bidiRun = BidiLayoutText.of(run)
                     measurer.measure(
@@ -156,7 +172,7 @@ fun measureTableLayout(
                 settings, fontSize, chosenScale, cell.header, language,
                 table.block, cell.block, bookFonts,
             )
-            val bidiCell = BidiLayoutText.of(cell.text)
+            val bidiCell = preparedBidi[r][ci]
             val textHeight = measurer.measure(
                 text = bidiCell.display,
                 style = style,
@@ -195,11 +211,12 @@ internal fun tableCellMinIntrinsicWidthPx(
     text: AnnotatedString,
     availableWidthPx: Int,
     fontSizePx: Float,
+    precomputedRuns: List<MatchResult>? = null,
     measure: (AnnotatedString, List<AnnotatedString.Range<Placeholder>>) -> Int,
 ): Int {
     if (text.isEmpty()) return 0
 
-    val runs = NON_WHITESPACE_RUN.findAll(text.text).toList()
+    val runs = precomputedRuns ?: NON_WHITESPACE_RUN.findAll(text.text).toList()
     if (runs.isEmpty()) return 0
     val imageMarks = tableCellPlaceholders(text, availableWidthPx, fontSizePx)
     val candidateRanges = linkedSetOf<IntRange>()
@@ -237,6 +254,98 @@ internal fun tableCellMinIntrinsicWidthPx(
 }
 
 private val NON_WHITESPACE_RUN = Regex("\\S+")
+private val TABLE_BORDER_STROKE = Stroke(width = 1f)
+
+internal data class TableCellPlacement(
+    val row: Int,
+    val cellIndex: Int,
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
+    val isRepeatedHeader: Boolean = false,
+)
+
+internal fun computeTablePlacements(
+    table: ContentElement.Table,
+    layout: TableLayout,
+    rowStart: Int,
+    rowEnd: Int,
+    headerRepeated: Boolean,
+): List<TableCellPlacement> {
+    val rowCount = minOf(table.rows.size, layout.rowHeightsPx.size, layout.grid.cellColumns.size)
+    if (rowCount == 0 || layout.colWidthsPx.isEmpty()) return emptyList()
+    val columnCount = layout.colWidthsPx.size
+    val colOffsets = IntArray(columnCount + 1)
+    for (c in 1..columnCount) colOffsets[c] = colOffsets[c - 1] + layout.colWidthsPx[c - 1]
+    val rtlColumns = ReaderMetrics.isRtl(table)
+
+    val safeRowStart = rowStart.coerceIn(0, rowCount)
+    val safeRowEnd = rowEnd.coerceIn(safeRowStart, rowCount)
+    val repeatHeader = headerRepeated && safeRowStart > 0 && rowCount > 0
+    val drawRows = buildList {
+        if (repeatHeader) add(0)
+        for (r in safeRowStart until safeRowEnd) add(r)
+    }
+    if (drawRows.isEmpty()) return emptyList()
+
+    val rowOffsets = IntArray(drawRows.size)
+    var acc = 0
+    for (i in drawRows.indices) {
+        rowOffsets[i] = acc
+        acc += layout.rowHeightsPx[drawRows[i]].coerceAtLeast(0)
+    }
+
+    val list = mutableListOf<TableCellPlacement>()
+    for ((visual, r) in drawRows.withIndex()) {
+        val row = table.rows[r]
+        val rowColumns = layout.grid.cellColumns[r]
+        val isRepeated = repeatHeader && visual == 0 && r == 0
+        for ((ci, cell) in row.cells.withIndex()) {
+            val col = rowColumns.getOrElse(ci) { ci }.coerceIn(0, columnCount - 1)
+            val span = cell.colSpan.coerceIn(1, 10).coerceAtMost(columnCount - col)
+            val rowSpan = cell.rowSpan.coerceIn(1, 20)
+
+            val spanEnd = if (isRepeated) {
+                1
+            } else {
+                (r + rowSpan).coerceAtMost(safeRowEnd)
+            }
+            var height = 0
+            for (rr in r until spanEnd) height += layout.rowHeightsPx[rr].coerceAtLeast(0)
+            if (height == 0) height = layout.rowHeightsPx[r].coerceAtLeast(0)
+            list += TableCellPlacement(
+                row = r,
+                cellIndex = ci,
+                x = tableCellPhysicalX(colOffsets, col, span, rtlColumns),
+                y = rowOffsets[visual],
+                width = colOffsets[col + span] - colOffsets[col],
+                height = height,
+                isRepeatedHeader = isRepeated,
+            )
+        }
+    }
+    return list
+}
+
+internal fun computeTableSliceHeight(
+    table: ContentElement.Table,
+    layout: TableLayout,
+    rowStart: Int,
+    rowEnd: Int,
+    headerRepeated: Boolean,
+): Int {
+    val rowCount = minOf(table.rows.size, layout.rowHeightsPx.size)
+    if (rowCount == 0) return 0
+    val safeRowStart = rowStart.coerceIn(0, rowCount)
+    val safeRowEnd = rowEnd.coerceIn(safeRowStart, rowCount)
+    var totalHeight = 0
+    if (headerRepeated && safeRowStart > 0) totalHeight += layout.rowHeightsPx[0].coerceAtLeast(0)
+    for (r in safeRowStart until safeRowEnd) {
+        totalHeight += layout.rowHeightsPx[r].coerceAtLeast(0)
+    }
+    return totalHeight
+}
 
 
 @Composable
@@ -262,59 +371,8 @@ fun TableBlock(
     val density = LocalDensity.current
     val cellSpans = remember(table) { SelectionText.tableCellSpans(table) }
 
-    class CellPlacement(
-        val row: Int,
-        val cellIndex: Int,
-        val x: Int,
-        val y: Int,
-        val width: Int,
-        val height: Int,
-    )
-
     val placements = remember(table, layout, rowStart, rowEnd, headerRepeated) {
-        val columnCount = layout.grid.columnCount.coerceAtLeast(1)
-        val colOffsets = IntArray(columnCount + 1)
-        for (c in 1..columnCount) colOffsets[c] = colOffsets[c - 1] + layout.colWidthsPx[c - 1]
-        val rtlColumns = ReaderMetrics.isRtl(table)
-
-        val drawRows = buildList {
-            if (headerRepeated && rowStart > 0) add(0)
-            for (r in rowStart.coerceAtLeast(0) until rowEnd.coerceAtMost(table.rows.size)) add(r)
-        }
-        val rowOffsets = IntArray(drawRows.size)
-        var acc = 0
-        for (i in drawRows.indices) {
-            rowOffsets[i] = acc
-            acc += layout.rowHeightsPx[drawRows[i]]
-        }
-
-        val list = mutableListOf<CellPlacement>()
-        for ((visual, r) in drawRows.withIndex()) {
-            val row = table.rows[r]
-            for ((ci, cell) in row.cells.withIndex()) {
-                val col = layout.grid.cellColumns[r][ci].coerceAtMost(columnCount - 1)
-                val span = cell.colSpan.coerceIn(1, 10).coerceAtMost(columnCount - col)
-                val rowSpan = cell.rowSpan.coerceIn(1, 20)
-
-                val spanEnd = if (r == 0 && headerRepeated && rowStart > 0) {
-                    1
-                } else {
-                    (r + rowSpan).coerceAtMost(rowEnd)
-                }
-                var height = 0
-                for (rr in r until spanEnd) height += layout.rowHeightsPx[rr]
-                if (height == 0) height = layout.rowHeightsPx[r]
-                list += CellPlacement(
-                    row = r,
-                    cellIndex = ci,
-                    x = tableCellPhysicalX(colOffsets, col, span, rtlColumns),
-                    y = rowOffsets[visual],
-                    width = colOffsets[col + span] - colOffsets[col],
-                    height = height,
-                )
-            }
-        }
-        list
+        computeTablePlacements(table, layout, rowStart, rowEnd, headerRepeated)
     }
 
     val borderColor = colors.secondaryText.copy(alpha = 0.35f)
@@ -330,13 +388,12 @@ fun TableBlock(
     }
     Layout(
         modifier = modifier.drawBehind {
-            val stroke = Stroke(width = 1f)
             for (p in placements) {
                 drawRect(
                     color = borderColor,
                     topLeft = Offset(p.x.toFloat(), p.y.toFloat()),
                     size = Size(p.width.toFloat(), p.height.toFloat()),
-                    style = stroke,
+                    style = TABLE_BORDER_STROKE,
                 )
             }
         },
@@ -357,7 +414,7 @@ fun TableBlock(
 
 
                 val fragment = rememberTextFragment(
-                    highlights = highlights,
+                    highlights = if (p.isRepeatedHeader) null else highlights,
                     itemIndex = itemIndex,
                     charStart = cellSpans.getOrNull(p.row)?.getOrNull(p.cellIndex)?.start ?: 0,
                     length = cell.text.length,
@@ -387,7 +444,7 @@ fun TableBlock(
                 val textFontSizePx = with(density) { textStyle.fontSize.toPx() }
                 Text(
                     text = display,
-                    inlineContent = tableCellInlineContent(
+                    inlineContent = rememberTableCellInlineContent(
                         text = display,
                         availableWidthPx = availableTextWidthPx,
                         fontSizePx = textFontSizePx,
@@ -403,11 +460,7 @@ fun TableBlock(
     ) { measurables, _ ->
         var totalWidth = 0
         for (w in layout.colWidthsPx) totalWidth += w
-        var totalHeight = 0
-        if (headerRepeated && rowStart > 0) totalHeight += layout.rowHeightsPx[0]
-        for (r in rowStart.coerceAtLeast(0) until rowEnd.coerceAtMost(table.rows.size)) {
-            totalHeight += layout.rowHeightsPx[r]
-        }
+        val totalHeight = computeTableSliceHeight(table, layout, rowStart, rowEnd, headerRepeated)
 
         val placeables = measurables.mapIndexed { i, measurable ->
             val p = placements[i]
@@ -456,3 +509,11 @@ internal fun tableCellInlineContent(
     fontSizePx: Float,
     invertImages: Boolean,
 ) = inlineImageContent(text, availableWidthPx, fontSizePx, invertImages)
+
+@Composable
+internal fun rememberTableCellInlineContent(
+    text: AnnotatedString,
+    availableWidthPx: Int,
+    fontSizePx: Float,
+    invertImages: Boolean,
+) = rememberInlineImageContent(text, availableWidthPx, fontSizePx, invertImages)

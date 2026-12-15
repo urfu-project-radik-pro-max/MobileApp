@@ -29,19 +29,25 @@ import com.example.mobilereader.data.model.previewText
 import com.example.mobilereader.data.model.Quote
 import com.example.mobilereader.data.model.ReadingProgress
 import com.example.mobilereader.data.model.withFootnoteRefStyle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.example.mobilereader.ui.reader.selection.BookSelection
 import java.io.File
@@ -127,27 +133,42 @@ sealed interface ContextualTranslationState {
     ) : ContextualTranslationState
 }
 
-class ReaderViewModel(
+class ReaderViewModel internal constructor(
     private val repository: BookRepository,
     private val settingsRepository: SettingsRepository,
     private val bookId: String,
     private val translationGateway: ContextualTranslationGateway,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    elapsedRealtime: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) : ViewModel() {
 
+    constructor(
+        repository: BookRepository,
+        settingsRepository: SettingsRepository,
+        bookId: String,
+        translationGateway: ContextualTranslationGateway,
+    ) : this(
+        repository = repository,
+        settingsRepository = settingsRepository,
+        bookId = bookId,
+        translationGateway = translationGateway,
+        mainDispatcher = Dispatchers.Main.immediate,
+        defaultDispatcher = Dispatchers.Default,
+        ioDispatcher = Dispatchers.IO,
+        elapsedRealtime = android.os.SystemClock::elapsedRealtime,
+    )
 
     val book: StateFlow<Book?> = repository.books
         .map { books -> books.firstOrNull { it.id == bookId } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, repository.bookById(bookId))
 
-
-    val settings: StateFlow<ReaderSettings> =
-        kotlinx.coroutines.flow.combine(
-            settingsRepository.settings, book, settingsRepository.appSettings,
-        ) { global, current, app ->
-            (current?.readerSettings ?: global).copy(
-                centerHeadings = app.centerHeadings,
-            )
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
+    private val _settings = MutableStateFlow(
+        (repository.bookById(bookId)?.readerSettings ?: ReaderSettings()).copy(centerHeadings = false),
+    )
+    val settings: StateFlow<ReaderSettings> = _settings.asStateFlow()
+    private val settingsUpdateLock = Mutex()
 
     val appSettings: StateFlow<AppSettings> = settingsRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -179,6 +200,7 @@ class ReaderViewModel(
     val pagination = _pagination.asStateFlow()
     private var paginationJob: Job? = null
     private var paginationKeyInFlight: String? = null
+    private var paginationToken = 0L
 
 
     var currentFlatIndex: Int = 0
@@ -189,7 +211,7 @@ class ReaderViewModel(
         private set
 
     private val navigationSession = ReaderNavigationSession(
-        viewModelScope, android.os.SystemClock::elapsedRealtime,
+        viewModelScope, elapsedRealtime,
     )
     private var returnTimeoutMillis = ReaderNavigationSession.DEFAULT_TIMEOUT_MILLIS
     private var expirePageReturns = AppSettings().autoHideReturnButton
@@ -223,39 +245,68 @@ class ReaderViewModel(
         quick: (suspend () -> List<BookPage>)? = null,
         full: suspend () -> List<BookPage>,
     ) {
-        if (paginationKeyInFlight == key) return
-
+        if (paginationKeyInFlight == key && paginationJob?.isActive == true) return
 
         paginationJob?.cancel()
         paginationKeyInFlight = null
         if (_pagination.value?.key == key && _pagination.value?.partial == false) return
+        val token = ++paginationToken
         paginationKeyInFlight = key
-        paginationJob = viewModelScope.launch(Dispatchers.Default) {
-
-
-            val cacheFile = repository.paginationFileFor(bookId)
-            val cached = PaginationCache.load(cacheFile, key, items)
-            if (!cached.isNullOrEmpty()) {
-                withContext(Dispatchers.Main.immediate) {
-                    _pagination.value = PaginationHolder(key, cached, settings)
-                    paginationKeyInFlight = null
+        paginationJob = viewModelScope.launch(defaultDispatcher) {
+            try {
+                val cacheFile = repository.paginationFileFor(bookId)
+                val (signature, cached) = withContext(ioDispatcher) {
+                    val computedSignature = PaginationCache.contentSignature(items)
+                    computedSignature to PaginationCache.load(cacheFile, key, items, computedSignature)
                 }
-                return@launch
-            }
-            if (quick != null && _pagination.value?.key != key) {
-                val quickPages = quick()
-                withContext(Dispatchers.Main.immediate) {
-                    _pagination.value = PaginationHolder(key, quickPages, settings, partial = true)
+                ensureActive()
+                if (!cached.isNullOrEmpty()) {
+                    withContext(mainDispatcher) {
+                        if (paginationToken == token) {
+                            _pagination.value = PaginationHolder(key, cached, settings)
+                            paginationKeyInFlight = null
+                        }
+                    }
+                    return@launch
+                }
+                if (quick != null && _pagination.value?.key != key) {
+                    val quickPages = quick()
+                    ensureActive()
+                    if (quickPages.isNotEmpty()) {
+                        withContext(mainDispatcher) {
+                            if (paginationToken == token) {
+                                _pagination.value = PaginationHolder(key, quickPages, settings, partial = true)
+                            }
+                        }
+                    }
+                }
+                val pages = full()
+                ensureActive()
+                val published = withContext(mainDispatcher) {
+                    if (paginationToken == token) {
+                        _pagination.value = PaginationHolder(key, pages, settings)
+                        paginationKeyInFlight = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (published) {
+                    repository.writeActivePagination(bookId) {
+                        PaginationCache.save(it, key, items, pages, signature)
+                    }
+                }
+            } catch (problem: CancellationException) {
+                throw problem
+            } catch (_: Exception) {
+                // Leave paginationKeyInFlight cleared in finally so retry with the same key can run.
+            } finally {
+                withContext(NonCancellable + mainDispatcher) {
+                    if (paginationToken == token && paginationKeyInFlight == key) {
+                        paginationKeyInFlight = null
+                    }
                 }
             }
-            val pages = full()
-
-
-            withContext(Dispatchers.Main.immediate) {
-                _pagination.value = PaginationHolder(key, pages, settings)
-                paginationKeyInFlight = null
-            }
-            repository.writeActivePagination(bookId) { PaginationCache.save(it, key, items, pages) }
         }
     }
 
@@ -286,11 +337,20 @@ class ReaderViewModel(
         clearNavigationHistory()
         try {
             saveProgressJob?.join()
-            val (book, content) = repository.openBook(bookId, settingsRepository.settings.first())
-            val next = withContext(Dispatchers.Default) { buildReady(book, content) }
+            val globalSettings = settingsRepository.settings.first()
+            val initialAppSettings = settingsRepository.appSettings.first()
+            val (book, content) = repository.openBook(bookId, globalSettings)
+            val (loadedFonts, fontSignature) = withContext(ioDispatcher) {
+                loadBookFonts(content) to embeddedFontSignature(content.fonts)
+            }
+            val next = withContext(defaultDispatcher) {
+                buildReady(book, content, loadedFonts, fontSignature)
+            }
             val restored = (next as? ReaderState.Ready)?.resolvePosition(book.progress.textPosition)
             currentFlatIndex = restored?.itemIndex ?: 0
             currentCharOffset = restored?.charOffset ?: 0
+            _settings.value = (book.readerSettings ?: globalSettings)
+                .copy(centerHeadings = initialAppSettings.centerHeadings)
             _state.value = next
         } catch (problem: CancellationException) {
             throw problem
@@ -302,6 +362,7 @@ class ReaderViewModel(
     }
 
     fun closeReader() {
+        paginationToken++
         paginationJob?.cancel()
         paginationKeyInFlight = null
         _pagination.value = null
@@ -315,6 +376,8 @@ class ReaderViewModel(
     private fun buildReady(
         book: Book,
         content: BookContent,
+        loadedFonts: Map<String, androidx.compose.ui.text.font.FontFamily>,
+        fontSignature: String,
     ): ReaderState {
 
 
@@ -436,8 +499,8 @@ class ReaderViewModel(
                     document != null && target.elementIndex in document.items.indices
                 },
                 navigation = navigation,
-                bookFonts = loadBookFonts(content),
-                embeddedFontSignature = embeddedFontSignature(content.fonts),
+                bookFonts = loadedFonts,
+                embeddedFontSignature = fontSignature,
                 language = content.language,
                 pageProgression = ReaderProgression.resolve(
                     content.pageProgression,
@@ -479,12 +542,14 @@ class ReaderViewModel(
 
     fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
         viewModelScope.launch {
-
-            val updated = transform(settings.value).copy(centerHeadings = false)
-
-
-            repository.saveReaderSettings(bookId, updated)
-            settingsRepository.update { updated }
+            settingsUpdateLock.withLock {
+                val fallback = settingsRepository.settings.first()
+                val updated = repository.updateReaderSettings(bookId, fallback, transform)
+                settingsRepository.update { current ->
+                    transform(current.copy(centerHeadings = false)).copy(centerHeadings = false)
+                }
+                _settings.value = updated.copy(centerHeadings = appSettings.value.centerHeadings)
+            }
         }
     }
 
@@ -645,22 +710,17 @@ class ReaderViewModel(
         val ready = _state.value as? ReaderState.Ready ?: return
         val charOffset = currentCharOffset.takeIf { currentFlatIndex == flatIndex } ?: 0
         val position = ready.savedPosition(flatIndex, charOffset) ?: return
-        val existing = bookmarkNear(flatIndex)
+        val candidate = Bookmark(
+            id = UUID.randomUUID().toString(),
+            flatIndex = flatIndex,
+            chapterIndex = ready.chapterAt(flatIndex),
+            preview = previewAt(ready, flatIndex),
+            createdAtMillis = System.currentTimeMillis(),
+            textPosition = position,
+        )
         viewModelScope.launch {
-            if (existing != null) {
-                repository.removeBookmark(bookId, existing.id)
-            } else {
-                repository.toggleBookmark(
-                    bookId,
-                    Bookmark(
-                        id = UUID.randomUUID().toString(),
-                        flatIndex = flatIndex,
-                        chapterIndex = ready.chapterAt(flatIndex),
-                        preview = previewAt(ready, flatIndex),
-                        createdAtMillis = System.currentTimeMillis(),
-                        textPosition = position,
-                    ),
-                )
+            repository.toggleBookmark(bookId, candidate) { bookmark ->
+                ready.bookmarkAnchor(bookmark)?.itemIndex in flatIndex..(flatIndex + bookmarkWindow)
             }
         }
     }
@@ -711,6 +771,19 @@ class ReaderViewModel(
 
 
     init {
+        viewModelScope.launch {
+            combine(
+                settingsRepository.settings,
+                book,
+                settingsRepository.appSettings,
+            ) { global, current, app ->
+                (current?.readerSettings ?: global).copy(
+                    centerHeadings = app.centerHeadings,
+                )
+            }.distinctUntilChanged().collect { resolved ->
+                _settings.value = resolved
+            }
+        }
         viewModelScope.launch {
             settingsRepository.appSettings.map { it.autoHideReturnButton }.distinctUntilChanged()
                 .collect { enabled ->

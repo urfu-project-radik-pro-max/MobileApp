@@ -33,6 +33,11 @@ internal object ReaderNavigationPolicy {
         }.coerceAtLeast(0)
     }
 
+    fun chapterStartPages(pages: List<BookPage>, chapterStarts: List<Int>): List<Int> =
+        chapterStarts.map { start ->
+            pageIndexForLocation(pages, ReaderReturnLocation.Main(start, charOffset = 0)) ?: 0
+        }
+
 
     fun completePagePosition(
         reported: Pair<Int, Int>?,

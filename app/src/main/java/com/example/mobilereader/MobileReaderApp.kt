@@ -13,6 +13,7 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.svg.SvgDecoder
 import com.example.mobilereader.data.BookRepository
+import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 sealed interface LibraryActionEvent {
@@ -33,6 +35,7 @@ sealed interface LibraryActionEvent {
 class LibraryActionCoordinator(
     private val bookRepository: BookRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val defaultReaderSettings: suspend () -> ReaderSettings = { ReaderSettings() },
 ) {
     private val mutableImporting = MutableStateFlow(false)
     val importing: StateFlow<Boolean> = mutableImporting.asStateFlow()
@@ -69,7 +72,10 @@ class LibraryActionCoordinator(
         importJob = scope.launch {
             try {
                 deletionJob?.join()
-                val importedBook = bookRepository.importEpub(selectedUri)
+                val importedBook = bookRepository.importAndActivateEpub(
+                    selectedUri = selectedUri,
+                    settings = defaultReaderSettings(),
+                )
                 mutableEvent.value = LibraryActionEvent.Imported(importedBook.id)
             } catch (problem: CancellationException) {
                 throw problem
@@ -92,7 +98,12 @@ class LibraryActionCoordinator(
 class MobileReaderApp : Application(), SingletonImageLoader.Factory {
     val bookRepository: BookRepository by lazy { BookRepository(this) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(this) }
-    val libraryActions: LibraryActionCoordinator by lazy { LibraryActionCoordinator(bookRepository) }
+    val libraryActions: LibraryActionCoordinator by lazy {
+        LibraryActionCoordinator(
+            bookRepository = bookRepository,
+            defaultReaderSettings = { settingsRepository.settings.first() },
+        )
+    }
 
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate() {

@@ -77,13 +77,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -123,6 +123,9 @@ import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.TranslationSettings
 import com.example.mobilereader.ui.AppLanguageDialog
 import com.example.mobilereader.ui.applyAppLanguage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.mobilereader.ui.displayLabel
 import com.example.mobilereader.ui.rememberCurrentAppLanguage
 import java.text.NumberFormat
@@ -276,7 +279,7 @@ private fun ContentsTab(
                                 if (isCollapsed) R.string.reader_expand_section else R.string.reader_collapse_section,
                             ),
                             tint = scheme.primary,
-                            modifier = Modifier.rotate(rotation),
+                            modifier = Modifier.graphicsLayer { rotationZ = rotation },
                         )
                     }
                 }
@@ -353,7 +356,7 @@ private fun BookmarkList(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
-        items(bookmarks, key = { it.id }) { bookmark ->
+        items(bookmarks, key = { it.id }, contentType = { "bookmark" }) { bookmark ->
             val anchor = ready.bookmarkAnchor(bookmark)
             val available = anchor != null
             Row(
@@ -425,7 +428,7 @@ private fun QuotesTab(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
     ) {
-        items(quotes, key = { it.id }) { quote ->
+        items(quotes, key = { it.id }, contentType = { "quote" }) { quote ->
 
 
             val range = ready.quoteRange(quote)
@@ -733,19 +736,27 @@ private fun ReaderSettingsCategoryContent(
                 Spacer(Modifier.height(8.dp))
 
                 val autoBrightness = brightness == null
+                val brightnessScope = rememberCoroutineScope()
                 fun readSystemBrightness(): Float = runCatching {
                     android.provider.Settings.System.getInt(
                         context.contentResolver,
                         android.provider.Settings.System.SCREEN_BRIGHTNESS,
                     ) / 255f
                 }.getOrDefault(0.5f)
-                var systemBrightness by remember { mutableFloatStateOf(readSystemBrightness()) }
-                DisposableEffect(Unit) {
+                var systemBrightness by remember { mutableFloatStateOf(0.5f) }
+                LaunchedEffect(context) {
+                    systemBrightness = withContext(Dispatchers.IO) { readSystemBrightness() }
+                }
+                DisposableEffect(context) {
                     val observer = object : android.database.ContentObserver(
                         android.os.Handler(android.os.Looper.getMainLooper()),
                     ) {
                         override fun onChange(selfChange: Boolean) {
-                            systemBrightness = readSystemBrightness()
+                            brightnessScope.launch {
+                                systemBrightness = withContext(Dispatchers.IO) {
+                                    readSystemBrightness()
+                                }
+                            }
                         }
                     }
                     context.contentResolver.registerContentObserver(

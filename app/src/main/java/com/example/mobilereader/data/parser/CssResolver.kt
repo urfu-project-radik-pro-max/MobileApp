@@ -523,8 +523,45 @@ class CssResolver(
     }
 
 
-    private fun matches(chain: List<Compound>, index: Int, element: Element): Boolean =
-        matches(chain, index, element, IdentityHashMap())
+    private fun matches(chain: List<Compound>, index: Int, element: Element): Boolean {
+        if (!selectorMatchContext.consume()) return false
+        if (!chain[index].simple.matches(element, selectorMatchContext)) return false
+        if (index == 0) return true
+        return when (chain[index].combinator) {
+            Combinator.CHILD -> {
+                val parent = element.parent()
+                parent != null && parent.normalName() != "#root" &&
+                    matches(chain, index - 1, parent)
+            }
+
+            Combinator.NEXT_SIBLING -> {
+                val sibling = element.previousElementSibling()
+                sibling != null && matches(chain, index - 1, sibling)
+            }
+
+            Combinator.DESCENDANT -> {
+                var memo: IdentityHashMap<Element, ByteArray>? = null
+                var ancestor = element.parent()
+                while (ancestor != null && ancestor.normalName() != "#root") {
+                    val table = memo ?: IdentityHashMap<Element, ByteArray>().also { memo = it }
+                    if (matches(chain, index - 1, ancestor, table)) return true
+                    ancestor = ancestor.parent()
+                }
+                false
+            }
+
+            Combinator.SUBSEQUENT_SIBLING -> {
+                var memo: IdentityHashMap<Element, ByteArray>? = null
+                var sibling = element.previousElementSibling()
+                while (sibling != null) {
+                    val table = memo ?: IdentityHashMap<Element, ByteArray>().also { memo = it }
+                    if (matches(chain, index - 1, sibling, table)) return true
+                    sibling = sibling.previousElementSibling()
+                }
+                false
+            }
+        }
+    }
 
     private fun matches(
         chain: List<Compound>,
@@ -1417,7 +1454,7 @@ class CssResolver(
                             }
 
                             '[' -> {
-                                val close = text.indexOf(']', i)
+                                val close = indexOfUnquoted(text, ']', i + 1)
                                 if (close < 0) return null
                                 attrs += parseAttrSelector(text.substring(i + 1, close))
                                     ?: return null
@@ -1622,7 +1659,7 @@ class CssResolver(
                 }
 
                 '[' -> {
-                    val close = text.indexOf(']', i)
+                    val close = indexOfUnquoted(text, ']', i + 1)
                     if (close < 0) return null
                     attrs += parseAttrSelector(text.substring(i + 1, close)) ?: return null
                     classLike++
@@ -1789,8 +1826,36 @@ class CssResolver(
         var value = text.substring(valueStart).trim()
 
         caseFlagRegex.find(value)?.let { value = it.groupValues[1].trim() }
-        value = value.trim('"', '\'')
+        value = unwrapQuotedAttrValue(value)
         return AttrSelector(name, op, value)
+    }
+
+    private fun unwrapQuotedAttrValue(raw: String): String {
+        val unquoted = if (raw.length >= 2 &&
+            ((raw.first() == '"' && raw.last() == '"') ||
+                (raw.first() == '\'' && raw.last() == '\''))
+        ) {
+            raw.substring(1, raw.length - 1)
+        } else {
+            raw
+        }
+        if ('\\' !in unquoted) return unquoted
+        val out = StringBuilder(unquoted.length)
+        var i = 0
+        while (i < unquoted.length) {
+            val ch = unquoted[i]
+            if (ch == '\\' && i + 1 < unquoted.length) {
+                val next = unquoted[i + 1]
+                if (next == '"' || next == '\'' || next == '\\' || next == ']') {
+                    out.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            out.append(ch)
+            i++
+        }
+        return out.toString()
     }
 
     private fun parseDeclarations(

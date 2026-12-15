@@ -6,6 +6,9 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -61,6 +64,9 @@ internal data class ReaderResourceLimits(
     val maxEpubCssExpandedBytes: Long = 128L * 1024 * 1024,
     val maxHtmlGeneratedRunChars: Int = HtmlExpansionBudget.DEFAULT_MAX_GENERATED_RUN_CHARS,
     val maxHtmlGeneratedTotalChars: Long = HtmlExpansionBudget.DEFAULT_MAX_GENERATED_TOTAL_CHARS,
+    val maxSvgEmbeddedImageBytes: Long = 2L * 1024 * 1024,
+    val maxSvgEmbeddedTotalBytes: Long = 4L * 1024 * 1024,
+    val maxInlineSvgChars: Int = 8 * 1024 * 1024,
 ) {
     init {
         require(maxArchiveEntries > 0)
@@ -113,6 +119,9 @@ internal data class ReaderResourceLimits(
         require(maxEpubCssExpandedBytes > 0)
         require(maxHtmlGeneratedRunChars > 0)
         require(maxHtmlGeneratedTotalChars > 0)
+        require(maxSvgEmbeddedImageBytes in 1..Int.MAX_VALUE.toLong())
+        require(maxSvgEmbeddedTotalBytes > 0)
+        require(maxInlineSvgChars > 0)
     }
 
     companion object {
@@ -154,9 +163,29 @@ internal fun Throwable.rethrowIfResourceLimit() {
 }
 
 
+internal fun moveFileAtomically(source: File, target: File) {
+    target.parentFile?.mkdirs()
+    try {
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+    }
+}
+
+
 internal class ArchiveResourceBudget(
     private val zip: ZipFile,
     private val limits: ReaderResourceLimits = ReaderResourceLimits.DEFAULT,
+    private val checkActive: () -> Unit = {},
 ) {
     private var bytesRead = 0L
 
@@ -165,6 +194,7 @@ internal class ArchiveResourceBudget(
     }
 
     private fun validateDirectory() {
+        checkActive()
         if (zip.size() > limits.maxArchiveEntries) {
             throw ResourceLimitException(
                 ResourceLimitKind.ENTRY_COUNT,
@@ -174,6 +204,7 @@ internal class ArchiveResourceBudget(
         var declared = 0L
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
+            checkActive()
             val size = entries.nextElement().size
             if (size <= 0L) continue
             if (size > limits.maxArchiveDeclaredBytes - declared) {
@@ -244,9 +275,8 @@ internal class ArchiveResourceBudget(
             throw error
         }
 
-        target.parentFile?.mkdirs()
-        val partial = File(target.parentFile, target.name + ".tmp")
-        partial.delete()
+        val parentDir = target.parentFile?.apply { mkdirs() }
+        val partial = File.createTempFile("${target.name}.", ".tmp", parentDir)
         val archiveInput = try {
             zip.getInputStream(entry)
         } catch (error: IOException) {
@@ -261,20 +291,19 @@ internal class ArchiveResourceBudget(
                     copyBounded(input, output, maxBytes, label)
                 }
             }
-            if (!partial.renameTo(target)) {
-                throw IOException("Could not publish extracted $label")
+            if (partial.length() == 0L) {
+                if (optional) return false
+                throw IOException("Empty archive entry for $label")
             }
+            moveFileAtomically(partial, target)
             return true
         } catch (error: ResourceLimitException) {
-            partial.delete()
             if (optional && error.kind == ResourceLimitKind.ENTRY_SIZE) return false
             throw error
         } catch (_: OptionalArchiveReadException) {
-            partial.delete()
             return false
-        } catch (error: Throwable) {
+        } finally {
             partial.delete()
-            throw error
         }
     }
 
@@ -319,6 +348,7 @@ internal class ArchiveResourceBudget(
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var entryBytes = 0L
         while (true) {
+            checkActive()
             val count = input.read(buffer)
             if (count < 0) return
             if (count == 0) continue

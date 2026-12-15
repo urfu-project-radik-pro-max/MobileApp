@@ -129,7 +129,7 @@ internal fun NoteSheet(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 84.dp),
                 ) {
-                    item(key = "note-title") {
+                    item(key = "note-title", contentType = "note-title") {
                         Text(
                             text = stringResource(R.string.reader_note_title),
                             style = MaterialTheme.typography.titleLarge.copy(color = colors.text),
@@ -140,7 +140,11 @@ internal fun NoteSheet(
                             ),
                         )
                     }
-                    items(note.elements.size, key = { it }) { index ->
+                    items(
+                        count = note.elements.size,
+                        key = { it },
+                        contentType = { index -> note.elements[index]::class },
+                    ) { index ->
                         RenderPart(
                             element = note.elements[index],
                             textOverride = null,
@@ -233,7 +237,11 @@ internal fun LinkedDocumentOverlay(
                 bottom = stableInsets.calculateBottomPadding() + 48.dp,
             ),
         ) {
-            items(document.items.size, key = { it }) { index ->
+            items(
+                count = document.items.size,
+                key = { it },
+                contentType = { index -> document.items[index].element::class },
+            ) { index ->
                 val readerItem = document.items[index]
                 RenderPart(
                     element = readerItem.element,

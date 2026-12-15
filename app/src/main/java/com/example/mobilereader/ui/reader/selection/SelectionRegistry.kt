@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.ui.reader.BidiLayoutText
 
@@ -39,7 +41,14 @@ class TextFragment(
     var coords: LayoutCoordinates? = null
 
     private var cacheOwner: TextLayoutResult? = null
-    private val paths = HashMap<CharSpan, Path>(4)
+    private val paths = object : LinkedHashMap<CharSpan, Path>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CharSpan, Path>?): Boolean =
+            size > MAX_CACHED_FRAGMENT_PATHS
+    }
+
+    private companion object {
+        const val MAX_CACHED_FRAGMENT_PATHS = 16
+    }
 
 
     fun pathFor(layout: TextLayoutResult, span: CharSpan): Path {
@@ -94,7 +103,14 @@ class SelectionController {
     var advance: SelectionAutoAdvance? = null
 
 
-    var surfaceMoving: () -> Boolean = { false }
+    var surfaceMoving: () -> Boolean by mutableStateOf({ false })
+
+    var layoutRevision by mutableLongStateOf(0L)
+        private set
+
+    internal fun notifyGeometryChanged() {
+        layoutRevision++
+    }
 
     internal val spaceSize: androidx.compose.ui.unit.IntSize?
         get() = liveSpace()?.size
@@ -117,7 +133,7 @@ class SelectionController {
         return nearest?.center ?: Offset.Unspecified
     }
 
-    private val fragments = ArrayList<TextFragment>()
+    private val fragments = LinkedHashSet<TextFragment>()
     private var epochCounter = 0
 
 
@@ -125,10 +141,13 @@ class SelectionController {
 
     fun register(fragment: TextFragment) {
         fragments += fragment
+        notifyGeometryChanged()
     }
 
     fun unregister(fragment: TextFragment) {
-        fragments.remove(fragment)
+        if (fragments.remove(fragment)) {
+            notifyGeometryChanged()
+        }
     }
 
     fun set(value: BookSelection?) {
@@ -200,7 +219,12 @@ class SelectionController {
     }
 
 
-    fun caretOf(edge: SelectionEdge): Rect? {
+    data class CaretPlacement(
+        val caret: Rect,
+        val isRtl: Boolean,
+    )
+
+    fun caretPlacementOf(edge: SelectionEdge): CaretPlacement? {
         val current = selection ?: return null
         val space = liveSpace() ?: return null
         val anchor = if (edge == SelectionEdge.START) current.start else current.end
@@ -219,15 +243,32 @@ class SelectionController {
             SelectionEdge.END -> fragment.bidi?.layoutEnd(local)
         } ?: local
         val caret = layout.getCursorRect(layoutOffset)
-        return Rect(
-            space.localPositionOf(coords, caret.topLeft),
-            space.localPositionOf(coords, caret.bottomRight),
+        val displayLength = layout.layoutInput.text.length
+        val direction = if (displayLength == 0) {
+            layout.getParagraphDirection(0)
+        } else {
+            val probe = if (edge == SelectionEdge.START) {
+                layoutOffset.coerceIn(0, displayLength - 1)
+            } else {
+                (layoutOffset - 1).coerceIn(0, displayLength - 1)
+            }
+            layout.getBidiRunDirection(probe)
+        }
+        return CaretPlacement(
+            caret = Rect(
+                space.localPositionOf(coords, caret.topLeft),
+                space.localPositionOf(coords, caret.bottomRight),
+            ),
+            isRtl = direction == ResolvedTextDirection.Rtl,
         )
     }
 
+    fun caretOf(edge: SelectionEdge): Rect? = caretPlacementOf(edge)?.caret
 
     fun handleCenter(edge: SelectionEdge, radiusPx: Float): Offset? =
-        caretOf(edge)?.let { SelectionHitRules.handleCenter(it, edge, radiusPx) }
+        caretPlacementOf(edge)?.let {
+            SelectionHitRules.handleCenter(it.caret, edge, radiusPx, it.isRtl)
+        }
 
 
     fun toolbarBounds(): Rect? {
@@ -380,7 +421,10 @@ fun Modifier.readerHighlights(
 ): Modifier {
     if (fragment == null || highlights == null) return this
     return this
-        .onPlaced { fragment.coords = it }
+        .onPlaced {
+            fragment.coords = it
+            highlights.controller.notifyGeometryChanged()
+        }
         .drawBehind {
             val layout = fragment.layout ?: return@drawBehind
             for (quote in highlights.quotes) {

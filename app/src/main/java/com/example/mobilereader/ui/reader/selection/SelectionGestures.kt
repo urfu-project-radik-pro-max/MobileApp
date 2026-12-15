@@ -41,7 +41,7 @@ suspend fun PointerInputScope.bookSelectionGestures(
         if (grabbed != null) {
             down.consume()
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            dragEdge(controller, down, grabbed, haptics)
+            dragEdge(controller, down, grabbed, handleRadius, haptics)
             return@awaitEachGesture
         }
 
@@ -126,16 +126,27 @@ private suspend fun AwaitPointerEventScope.dragEdge(
     controller: SelectionController,
     down: PointerInputChange,
     grabbed: SelectionEdge,
+    handleRadius: Float,
     haptics: HapticFeedback,
 ) {
     var edge = grabbed
-
-
-    val caret = controller.caretOf(edge)
-    val grabOffset = caret?.let { down.position - it.center } ?: Offset.Zero
+    val initialPlacement = controller.caretPlacementOf(edge)
+    var grabOffset = initialPlacement?.let { down.position - it.caret.center } ?: Offset.Zero
+    var previousX = down.position.x
 
     consumeDrag(controller, down) { position ->
         val current = controller.selection ?: return@consumeDrag
+        val deltaX = position.x - previousX
+        previousX = position.x
+        val isRtl = controller.caretPlacementOf(edge)?.isRtl ?: false
+        val desiredGrabOffsetX = if (SelectionHitRules.handleHangsLeft(edge, isRtl)) {
+            -handleRadius
+        } else {
+            handleRadius
+        }
+        grabOffset = grabOffset.copy(
+            x = SelectionHitRules.advanceGrabOffsetX(grabOffset.x, desiredGrabOffsetX, deltaX),
+        )
         val anchor = controller.anchorAt(position - grabOffset) ?: return@consumeDrag
         val fixed = if (edge == SelectionEdge.START) current.end else current.start
         if (anchor == fixed) return@consumeDrag

@@ -253,7 +253,7 @@ internal fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (visibleBooks.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         val message = when {
                             books.isEmpty() -> R.string.library_empty
                             query.isNotBlank() -> R.string.library_no_search_results
@@ -271,7 +271,7 @@ internal fun LibraryScreen(
                         )
                     }
                 }
-                items(visibleBooks, key = { it.id }) { book ->
+                items(visibleBooks, key = { it.id }, contentType = { "book" }) { book ->
                     val cover = remember(book.id, book.coverFileName) { coverFileFor(book) }
                     LibraryBookCard(
                         book = book,
