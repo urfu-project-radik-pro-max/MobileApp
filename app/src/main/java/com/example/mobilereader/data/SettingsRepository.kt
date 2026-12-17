@@ -107,6 +107,19 @@ data class TranslationSettings(
     val serverAddress: String = defaultTranslationServerAddress,
 )
 
+@kotlinx.serialization.Serializable
+enum class ExplanationLanguage(val code: String) {
+    ENGLISH("en"),
+    RUSSIAN("ru"),
+}
+
+val AI_CONTEXT_PARAGRAPH_OPTIONS: List<Int> = listOf(1, 3, 5, 7)
+
+data class AiSettings(
+    val explanationLanguage: ExplanationLanguage = ExplanationLanguage.RUSSIAN,
+    val paragraphsSentToAi: Int = 3,
+)
+
 
 private val Context.settingsDataStore by preferencesDataStore(
     name = "reader_settings",
@@ -151,6 +164,31 @@ internal object ReaderTutorialSettingsStore {
 
     fun writePending(preferences: MutablePreferences, pending: Boolean) {
         preferences[readerTutorialPending] = pending
+    }
+}
+
+internal object AiSettingsStore {
+    private val explanationLanguage = stringPreferencesKey("ai_explanation_language")
+    private val paragraphsSentToAi = intPreferencesKey("ai_paragraphs_sent_to_ai")
+
+    fun normalizeParagraphCount(count: Int): Int =
+        if (count in AI_CONTEXT_PARAGRAPH_OPTIONS) count else 3
+
+    fun read(preferences: Preferences): AiSettings {
+        val storedLang = preferences[explanationLanguage]
+        val language = storedLang
+            ?.let { name -> ExplanationLanguage.entries.firstOrNull { it.name == name } }
+            ?: ExplanationLanguage.RUSSIAN
+        val paragraphs = normalizeParagraphCount(preferences[paragraphsSentToAi] ?: 3)
+        return AiSettings(
+            explanationLanguage = language,
+            paragraphsSentToAi = paragraphs,
+        )
+    }
+
+    fun write(preferences: MutablePreferences, settings: AiSettings) {
+        preferences[explanationLanguage] = settings.explanationLanguage.name
+        preferences[paragraphsSentToAi] = normalizeParagraphCount(settings.paragraphsSentToAi)
     }
 }
 
@@ -214,9 +252,20 @@ class SettingsRepository internal constructor(
     val readerTutorialPending: Flow<Boolean> =
         safeData.map(ReaderTutorialSettingsStore::readPending).distinctUntilChanged()
 
+    val aiSettings: Flow<AiSettings> =
+        safeData.map(AiSettingsStore::read).distinctUntilChanged()
+
     suspend fun setReaderTutorialPending(pending: Boolean) {
         dataStore.edit { preferences ->
             ReaderTutorialSettingsStore.writePending(preferences, pending)
+        }
+    }
+
+    suspend fun updateAiSettings(transform: (AiSettings) -> AiSettings) {
+        dataStore.edit { preferences ->
+            val current = AiSettingsStore.read(preferences)
+            val updated = transform(current)
+            AiSettingsStore.write(preferences, updated)
         }
     }
 

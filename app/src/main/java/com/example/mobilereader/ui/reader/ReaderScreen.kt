@@ -87,6 +87,8 @@ fun ReaderScreen(
     bookId: String,
     onBack: () -> Unit,
     onMissing: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
+    systemBarsActive: Boolean = true,
 ) {
     val viewModel: ReaderViewModel =
         viewModel(key = "reader-$bookId", factory = ReaderViewModel.factory(bookId))
@@ -98,7 +100,7 @@ fun ReaderScreen(
 
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
     val readerTheme = appSettings.theme
-    SystemBarsEffect(readerTheme, chromeVisible)
+    SystemBarsEffect(readerTheme, chromeVisible, active = systemBarsActive)
 
     when (val current = state) {
         ReaderState.Missing -> LaunchedEffect(bookId) { onMissing() }
@@ -143,6 +145,7 @@ fun ReaderScreen(
             onShowChrome = { chromeVisible = true },
             onHideChrome = { chromeVisible = false },
             onBack = onBack,
+            onOpenProfileSettings = onOpenProfileSettings,
         )
     }
 }
@@ -216,6 +219,7 @@ private fun ReaderContent(
     onShowChrome: () -> Unit,
     onHideChrome: () -> Unit,
     onBack: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -733,6 +737,7 @@ private fun ReaderContent(
                 selectedPanel = null
                 searchVisible = false
             },
+            onOpenProfileSettings = onOpenProfileSettings,
         )
 
         tutorialStep?.let { activeStep ->
@@ -1169,6 +1174,7 @@ private fun BoxScope.ReaderBottomChrome(
     viewModel: ReaderViewModel,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
 ) {
     val currentChapter = ready.chapterAt(displayedIndex)
     val pageInfo = ReaderNavigationPolicy.completePagePosition(pagePosition, fullPages)
@@ -1273,6 +1279,7 @@ private fun BoxScope.ReaderBottomChrome(
         onSettingsCategorySelected = onSettingsCategorySelected,
         closeSignal = closeSignal,
         onSettingsOpen = onSettingsOpen,
+        onOpenProfileSettings = onOpenProfileSettings,
         tutorialPanelOpen = tutorialPanelOpen,
         highlighted = highlighted,
         onBarHeightChanged = onBarHeightChanged,

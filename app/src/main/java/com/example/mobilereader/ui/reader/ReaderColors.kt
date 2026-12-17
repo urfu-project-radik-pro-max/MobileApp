@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.example.mobilereader.data.AppTheme
+import com.example.mobilereader.ui.theme.FixedOledColors
 import com.example.mobilereader.ui.theme.FixedWhiteColors
 import com.example.mobilereader.ui.theme.colorSchemeFor
 import com.example.mobilereader.ui.theme.isDark
@@ -43,7 +44,7 @@ fun readerColors(
         ),
         idiomHighlight = when (theme) {
             AppTheme.WHITE -> FixedWhiteColors.idiomHighlight
-            AppTheme.OLED -> pageScheme.primary.copy(alpha = 0.18f)
+            AppTheme.OLED -> FixedOledColors.idiomHighlight.copy(alpha = 0.18f)
         },
     )
 }

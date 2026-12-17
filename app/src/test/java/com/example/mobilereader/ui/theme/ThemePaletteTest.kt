@@ -148,4 +148,63 @@ class ThemePaletteTest {
         assertNotEquals(colors.idiomHighlight, colors.selection)
     }
 
+    @Test
+    fun `fixed OLED palette uses the Figma roles`() {
+        val scheme = colorSchemeFor(AppTheme.OLED)
+        val extras = mobileReaderColorsFor(AppTheme.OLED, scheme, dynamicColor = false)
+
+        assertEquals(Color(0xFFA8CDB5), FixedOledColors.primary)
+        assertEquals(Color(0xFFB3CBBC), FixedOledColors.secondary)
+        assertEquals(Color(0xFFEBBCA8), FixedOledColors.tertiary)
+        assertEquals(Color(0xFF000000), FixedOledColors.background)
+        assertEquals(Color(0xFFE3E3DD), FixedOledColors.text)
+        assertEquals(Color(0xFFF0C65A), FixedOledColors.idiomHighlight)
+
+        assertEquals(FixedOledColors.primary, scheme.primary)
+        assertEquals(FixedOledColors.primary, scheme.surfaceTint)
+        assertEquals(FixedOledColors.secondary, scheme.secondary)
+        assertEquals(FixedOledColors.tertiary, scheme.tertiary)
+        assertEquals(FixedOledColors.background, scheme.background)
+        assertEquals(FixedOledColors.background, scheme.surface)
+        assertEquals(FixedOledColors.text, scheme.onBackground)
+        assertEquals(FixedOledColors.text, scheme.onSurface)
+        assertEquals(Color(0xFF161817), scheme.surfaceContainer)
+        assertEquals(Color(0xFF1B211D), scheme.surfaceContainerHigh)
+        assertEquals(Color(0xFF2A312D), scheme.surfaceContainerHighest)
+        assertEquals(Color(0xFF34483E), scheme.secondaryContainer)
+        assertEquals(FixedOledColors.background to FixedOledColors.primary, AppTheme.OLED.swatch)
+        assertEquals(FixedOledColors.text, extras.ink)
+        assertEquals(FixedOledColors.background, extras.headerBottom)
+        assertEquals(FixedOledColors.primary.copy(alpha = 0.14f), extras.folder)
+    }
+
+    @Test
+    fun `fixed OLED labels and controls meet text contrast`() {
+        val scheme = colorSchemeFor(AppTheme.OLED)
+
+        assertTrue(contrast(scheme.primary, scheme.background) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimary, scheme.primary) >= 4.5f)
+        assertTrue(contrast(scheme.onSecondary, scheme.secondary) >= 4.5f)
+        assertTrue(contrast(scheme.onTertiary, scheme.tertiary) >= 4.5f)
+        assertTrue(contrast(scheme.onSurfaceVariant, scheme.background) >= 4.5f)
+        assertTrue(contrast(scheme.onSurfaceVariant, scheme.surfaceContainer) >= 4.5f)
+        assertTrue(contrast(scheme.onPrimaryContainer, scheme.primaryContainer) >= 4.5f)
+        assertTrue(contrast(scheme.onSecondaryContainer, scheme.secondaryContainer) >= 4.5f)
+        assertTrue(contrast(scheme.onTertiaryContainer, scheme.tertiaryContainer) >= 4.5f)
+        assertTrue(contrast(scheme.error, scheme.background) >= 4.5f)
+    }
+
+    @Test
+    fun `reader OLED keeps its page and uses the Figma idiom highlight base`() {
+        val colors = readerColors(AppTheme.OLED, chromeScheme = systemDarkBlueScheme)
+
+        assertEquals(FixedOledColors.background, colors.background)
+        assertEquals(FixedOledColors.text, colors.text)
+        assertEquals(systemDarkBlueScheme.surfaceContainerHigh, colors.chrome)
+        assertEquals(systemDarkBlueScheme.primary, colors.accent)
+        assertEquals(FixedOledColors.idiomHighlight.copy(alpha = 0.18f), colors.idiomHighlight)
+        assertNotEquals(colors.idiomHighlight, colors.quoteHighlight)
+        assertNotEquals(colors.idiomHighlight, colors.selection)
+    }
+
 }

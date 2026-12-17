@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
@@ -214,7 +215,11 @@ private fun ReaderReturnButton(
 }
 
 @Composable
-internal fun SystemBarsEffect(theme: AppTheme, chromeVisible: Boolean) {
+internal fun SystemBarsEffect(
+    theme: AppTheme,
+    chromeVisible: Boolean,
+    active: Boolean = true,
+) {
     val activity = LocalActivity.current
     val currentTheme by rememberUpdatedState(theme)
     val chromeScheme = MaterialTheme.colorScheme
@@ -222,7 +227,8 @@ internal fun SystemBarsEffect(theme: AppTheme, chromeVisible: Boolean) {
         readerColors(theme, chromeScheme)
     }
 
-    LaunchedEffect(theme, chromeVisible, colors) {
+    LaunchedEffect(theme, chromeVisible, colors, active) {
+        if (!active) return@LaunchedEffect
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !theme.isDark()
@@ -552,6 +558,7 @@ internal fun ReaderBottomBar(
     onSettingsCategorySelected: (Int) -> Unit,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
     tutorialPanelOpen: Boolean? = null,
     highlighted: Boolean = false,
     onBarHeightChanged: (Int) -> Unit = {},
@@ -663,7 +670,7 @@ internal fun ReaderBottomBar(
                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
                     ).asPaddingValues(),
                 )
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
             ReaderReturnAffordance(
                 visible = showReturnButton && showReturnAffordance,
@@ -688,7 +695,7 @@ internal fun ReaderBottomBar(
                         if (panelHeight.value <= 0.5f) barChromePx[0] = size.height.toFloat()
                     },
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     val handleDescription = stringResource(
                         if (panelMotion.isOpen) {
                             R.string.reader_settings_handle_close
@@ -750,7 +757,12 @@ internal fun ReaderBottomBar(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Spacer(Modifier.width(48.dp))
+                        TonalBarButton(
+                            icon = Icons.Rounded.Person,
+                            contentDescription = stringResource(R.string.reader_profile_settings),
+                            colors = colors,
+                            onClick = onOpenProfileSettings,
+                        )
                         val titleLines = remember(chapterLabel) { splitChapterTitle(chapterLabel) }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,

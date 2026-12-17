@@ -29,6 +29,20 @@ object FixedWhiteColors {
     val idiomHighlight = Color(0xFFE4EBDD)
 }
 
+object FixedOledColors {
+    val primary = Color(0xFFA8CDB5)
+    val secondary = Color(0xFFB3CBBC)
+    val tertiary = Color(0xFFEBBCA8)
+    val background = Color(0xFF000000)
+    val text = Color(0xFFE3E3DD)
+    val idiomHighlight = Color(0xFFF0C65A)
+}
+
+private val oledSurfaceContainer = Color(0xFF161817)
+private val oledSurfaceContainerHigh = Color(0xFF1B211D)
+private val oledSurfaceContainerHighest = Color(0xFF2A312D)
+private val oledSecondaryContainer = Color(0xFF34483E)
+
 private val lightOnSoftAccent = lerp(FixedWhiteColors.text, Color.Black, 0.40f)
 private val lightSecondaryText = lerp(FixedWhiteColors.text, FixedWhiteColors.primary, 0.40f)
 private val lightPrimaryContainer = lerp(
@@ -123,7 +137,7 @@ fun colorSchemeFor(theme: AppTheme): ColorScheme = when (theme) {
 val AppTheme.swatch: Pair<Color, Color>
     get() = when (this) {
         AppTheme.WHITE -> FixedWhiteColors.background to FixedWhiteColors.primary
-        AppTheme.OLED -> Color(0xFF000000) to Color(0xFF7BD69B)
+        AppTheme.OLED -> FixedOledColors.background to FixedOledColors.primary
     }
 
 
@@ -168,15 +182,15 @@ private val LightExtraColors = MobileReaderExtraColors(
 
 private val MidnightExtraColors = MobileReaderExtraColors(
     headerTop = Color(0xFF131A14),
-    headerBottom = Color(0xFF000000),
+    headerBottom = FixedOledColors.background,
     glass = Color.White.copy(alpha = 0.08f),
-    chip = Color(0xFF191D19),
-    pill = Color(0xFF191D19).copy(alpha = 0.94f),
-    pill60 = Color(0xFF191D19).copy(alpha = 0.60f),
+    chip = oledSurfaceContainerHigh,
+    pill = oledSurfaceContainerHigh.copy(alpha = 0.94f),
+    pill60 = oledSurfaceContainerHigh.copy(alpha = 0.60f),
     lift = Color(0xFF1E241E).copy(alpha = 0.84f),
-    nav = Color(0xFF181C18),
-    folder = Color(0xFF7BD69B).copy(alpha = 0.14f),
-    ink = Color(0xFFE8EDE7),
+    nav = oledSurfaceContainerHigh,
+    folder = FixedOledColors.primary.copy(alpha = 0.14f),
+    ink = FixedOledColors.text,
     ink2 = Color(0xFFB9C2B8),
 )
 
@@ -266,27 +280,27 @@ private val LightColorScheme: ColorScheme = lightColorScheme(
 
 
 private val MidnightColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFF7BD69B),
+    primary = FixedOledColors.primary,
     onPrimary = Color(0xFF06140B),
-    primaryContainer = Color(0xFF7BD69B),
+    primaryContainer = FixedOledColors.primary,
     onPrimaryContainer = Color(0xFF06140B),
-    inversePrimary = Color(0xFF2A6A47),
-    secondary = Color(0xFFA9C9B3),
+    inversePrimary = Color(0xFF3E634D),
+    secondary = FixedOledColors.secondary,
     onSecondary = Color(0xFF14301F),
-    secondaryContainer = Color(0xFF2B4636),
-    onSecondaryContainer = Color(0xFFC5E5CE),
-    tertiary = Color(0xFFA0CFD8),
-    onTertiary = Color(0xFF00363E),
-    tertiaryContainer = Color(0xFF1E4C55),
-    onTertiaryContainer = Color(0xFFBCEBF4),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFE8EDE7),
-    surface = Color(0xFF000000),
-    onSurface = Color(0xFFE8EDE7),
+    secondaryContainer = oledSecondaryContainer,
+    onSecondaryContainer = Color(0xFFD6E8DC),
+    tertiary = FixedOledColors.tertiary,
+    onTertiary = Color(0xFF47271A),
+    tertiaryContainer = Color(0xFF5D3A2B),
+    onTertiaryContainer = Color(0xFFFFDBCC),
+    background = FixedOledColors.background,
+    onBackground = FixedOledColors.text,
+    surface = FixedOledColors.background,
+    onSurface = FixedOledColors.text,
     surfaceVariant = Color(0xFF2A332B),
     onSurfaceVariant = Color(0xFF8D998C),
-    surfaceTint = Color(0xFF7BD69B),
-    inverseSurface = Color(0xFFE8EDE7),
+    surfaceTint = FixedOledColors.primary,
+    inverseSurface = FixedOledColors.text,
     inverseOnSurface = Color(0xFF1A1F1A),
     error = Color(0xFFFF9E93),
     onError = Color(0xFF5A1408),
@@ -299,7 +313,7 @@ private val MidnightColorScheme: ColorScheme = darkColorScheme(
     surfaceDim = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF121612),
     surfaceContainerLow = Color(0xFF0A0C0A),
-    surfaceContainer = Color(0xFF101310),
-    surfaceContainerHigh = Color(0xFF191D19),
-    surfaceContainerHighest = Color(0xFF222722),
+    surfaceContainer = oledSurfaceContainer,
+    surfaceContainerHigh = oledSurfaceContainerHigh,
+    surfaceContainerHighest = oledSurfaceContainerHighest,
 )

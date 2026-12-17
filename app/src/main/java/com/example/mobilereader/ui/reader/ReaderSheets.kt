@@ -617,6 +617,7 @@ fun ReaderSettingsControls(
                 )
             }
         }
+        Spacer(Modifier.height(10.dp))
     }
 }
 
