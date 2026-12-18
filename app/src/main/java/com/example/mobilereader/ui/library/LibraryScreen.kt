@@ -85,10 +85,7 @@ import coil3.compose.AsyncImage
 import com.example.mobilereader.R
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.data.model.ReadingStatus
-import com.example.mobilereader.ui.AppLanguageDialog
-import com.example.mobilereader.ui.applyAppLanguage
 import com.example.mobilereader.ui.displayTitle
-import com.example.mobilereader.ui.rememberCurrentAppLanguage
 import java.io.File
 import java.text.NumberFormat
 
@@ -101,27 +98,16 @@ internal fun LibraryScreen(
     onAddBook: () -> Unit,
     onOpenBook: (String) -> Unit,
     onDeleteBook: (String) -> Unit,
+    onOpenSettings: () -> Unit = {},
     showTutorialHint: Boolean = false,
     previewCovers: Map<String, Int> = emptyMap(),
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var pendingDeletionId by rememberSaveable { mutableStateOf<String?>(null) }
-    var languageDialogOpen by rememberSaveable { mutableStateOf(false) }
     val untitledLabel = stringResource(R.string.library_untitled_epub)
     val visibleBooks = remember(books, query, filter, untitledLabel) {
         filterBooks(books, query, filter, untitledLabel)
-    }
-    val currentLanguage = rememberCurrentAppLanguage()
-    if (languageDialogOpen) {
-        AppLanguageDialog(
-            selected = currentLanguage,
-            onSelect = { selected ->
-                languageDialogOpen = false
-                applyAppLanguage(selected)
-            },
-            onDismiss = { languageDialogOpen = false },
-        )
     }
     val pendingDeletion = books.firstOrNull { it.id == pendingDeletionId }
     if (pendingDeletion != null) {
@@ -183,7 +169,7 @@ internal fun LibraryScreen(
                     textAlign = TextAlign.Center,
                 )
                 IconButton(
-                    onClick = { languageDialogOpen = true },
+                    onClick = onOpenSettings,
                     modifier = Modifier.align(Alignment.CenterEnd),
                 ) {
                     Icon(
@@ -253,7 +239,7 @@ internal fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (visibleBooks.isEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         val message = when {
                             books.isEmpty() -> R.string.library_empty
                             query.isNotBlank() -> R.string.library_no_search_results
@@ -271,7 +257,7 @@ internal fun LibraryScreen(
                         )
                     }
                 }
-                items(visibleBooks, key = { it.id }) { book ->
+                items(visibleBooks, key = { it.id }, contentType = { "book" }) { book ->
                     val cover = remember(book.id, book.coverFileName) { coverFileFor(book) }
                     LibraryBookCard(
                         book = book,
@@ -411,8 +397,12 @@ private fun LibraryBookCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val formattedProgress = percentFormat.format(progress)
+                .replace("\u00A0%", "%")
+                .replace("\u202F%", "%")
+                .replace(" %", "%")
             Text(
-                text = stringResource(R.string.library_status_progress, status, percentFormat.format(progress)),
+                text = stringResource(R.string.library_status_progress, status, formattedProgress),
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium,
             )

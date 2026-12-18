@@ -122,4 +122,63 @@ class ReaderNavigationPolicyTest {
         assertEquals(13, ReaderNavigationPolicy.progressTargetIndex(0.25f, 10, 20))
         assertEquals(10, ReaderNavigationPolicy.progressTargetIndex(Float.NaN, 10, 20))
     }
+
+    @Test
+    fun `chapter start pages select first page when opening element spans multiple pages`() {
+        val pages = listOf(
+            BookPage(emptyList(), firstItemIndex = 0, firstCharOffset = 0),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 0),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 150),
+            BookPage(emptyList(), firstItemIndex = 4, firstCharOffset = 310),
+            BookPage(emptyList(), firstItemIndex = 8, firstCharOffset = 0),
+        )
+
+        val chapterStarts = ReaderNavigationPolicy.chapterStartPages(pages, listOf(0, 4, 8))
+        assertEquals(listOf(0, 1, 4), chapterStarts)
+    }
+
+    @Test
+    fun `last book page requires complete pagination and final index`() {
+        assertTrue(ReaderNavigationPolicy.isLastBookPage(pageIndex = 4, pageCount = 5, partialPagination = false))
+        assertTrue(ReaderNavigationPolicy.isLastBookPage(pageIndex = 0, pageCount = 1, partialPagination = false))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 3, pageCount = 5, partialPagination = false))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 4, pageCount = 5, partialPagination = true))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 0, pageCount = 0, partialPagination = false))
+    }
+
+    @Test
+    fun `past last book page triggers only when stepping forward past complete end`() {
+        assertTrue(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = -1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 3,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = true,
+            ),
+        )
+    }
 }

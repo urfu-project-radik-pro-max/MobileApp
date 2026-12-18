@@ -692,4 +692,26 @@ class CssResolverAdvancedTest {
         assertEquals(true, r.computed(d.selectFirst("#l2")!!).bold)
         assertNull(r.computed(d.selectFirst("#l3")!!).bold)
     }
+
+    @Test
+    fun `attribute selectors handle quoted closing brackets and escaped quotes`() {
+        val r = resolver(
+            """
+            p[title="a]b"] { font-weight: bold; }
+            p[data-k='x]y'] { font-style: italic; }
+            p:not([title="a]b"]) { text-align: right; }
+            p[data-q="say \"hi]\""] { font-weight: bold; }
+            """.trimIndent(),
+        )
+        val d = doc(
+            "<p id='p1' title='a]b'>1</p>" +
+                "<p id='p2' data-k='x]y'>2</p>" +
+                "<p id='p3' data-q='say \"hi]\"'>3</p>",
+        )
+        assertEquals(true, r.computed(d.selectFirst("#p1")!!).bold)
+        assertNull(r.computed(d.selectFirst("#p1")!!).textAlign)
+        assertEquals(true, r.computed(d.selectFirst("#p2")!!).italic)
+        assertEquals("right", r.computed(d.selectFirst("#p2")!!).textAlign)
+        assertEquals(true, r.computed(d.selectFirst("#p3")!!).bold)
+    }
 }

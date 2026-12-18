@@ -43,6 +43,9 @@ class HtmlMapper(
     private val maxStructureDepth: Int = DEFAULT_HTML_STRUCTURE_DEPTH,
 
     private val expansionBudget: HtmlExpansionBudget = HtmlExpansionBudget(),
+    private val maxSvgEmbeddedImageBytes: Long = ReaderResourceLimits.DEFAULT.maxSvgEmbeddedImageBytes,
+    private val maxSvgEmbeddedTotalBytes: Long = ReaderResourceLimits.DEFAULT.maxSvgEmbeddedTotalBytes,
+    private val maxInlineSvgChars: Int = ReaderResourceLimits.DEFAULT.maxInlineSvgChars,
 ) {
 
     init {
@@ -167,26 +170,39 @@ class HtmlMapper(
 
 
     private fun isSemanticNoteContainer(node: Element): Boolean {
-        val ownTokens = buildString {
-            append(node.attr("epub:type"))
-            append(' ')
-            append(node.attr("role"))
-            append(' ')
-            append(node.attr("type"))
-            append(' ')
-            append(node.className())
-        }.lowercase().split(Regex("[^a-z0-9_-]+"))
-        if (node.normalName() in NOTE_ITEM_TAGS && ownTokens.any(::isNoteContainerToken)) {
-            return true
+        val ownEpubType = node.attr("epub:type")
+        val ownRole = node.attr("role")
+        val ownType = node.attr("type")
+        val ownClass = node.className()
+        if (node.normalName() in NOTE_ITEM_TAGS &&
+            (ownEpubType.isNotBlank() || ownRole.isNotBlank() || ownType.isNotBlank() || ownClass.isNotBlank())
+        ) {
+            val ownTokens = buildString {
+                append(ownEpubType)
+                append(' ')
+                append(ownRole)
+                append(' ')
+                append(ownType)
+                append(' ')
+                append(ownClass)
+            }.lowercase().split(NOTE_TOKEN_SEPARATOR)
+            if (ownTokens.any(::isNoteContainerToken)) {
+                return true
+            }
         }
         if (node.normalName() == "note" || node.normalName() == "prodnote") return true
 
-
         if (node.attr("id").isEmpty() || node.normalName() !in NOTE_ITEM_TAGS) return false
         return node.parents().take(3).any { ancestor ->
-            val tokens = "${ancestor.attr("epub:type")} ${ancestor.attr("role")} " +
-                    "${ancestor.attr("type")} ${ancestor.className()}"
-            tokens.lowercase().split(Regex("[^a-z0-9_-]+")).any(::isNoteCollectionToken)
+            val epubType = ancestor.attr("epub:type")
+            val role = ancestor.attr("role")
+            val type = ancestor.attr("type")
+            val className = ancestor.className()
+            if (epubType.isBlank() && role.isBlank() && type.isBlank() && className.isBlank()) {
+                return@any false
+            }
+            val tokens = "$epubType $role $type $className"
+            tokens.lowercase().split(NOTE_TOKEN_SEPARATOR).any(::isNoteCollectionToken)
         }
     }
 
@@ -1052,14 +1068,23 @@ class HtmlMapper(
         if (svg.attr("xmlns").isEmpty()) {
             svg.attr("xmlns", "http://www.w3.org/2000/svg")
         }
+        var embeddedTotal = 0L
         for (image in svg.select("image")) {
+            val remaining = maxSvgEmbeddedTotalBytes - embeddedTotal
+            val allowed = minOf(maxSvgEmbeddedImageBytes, remaining)
+            if (allowed <= 0L) break
             val attr = if (image.hasAttr("xlink:href")) "xlink:href" else "href"
             val ref = image.attr(attr)
             if (ref.isEmpty() || ref.startsWith("data:", ignoreCase = true)) continue
             val path = resolveImage(ref) ?: continue
             val file = File(path)
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+            val fileLength = file.length()
+            if (fileLength !in 1L..allowed) continue
+            val bytes = runCatching {
+                file.inputStream().use { it.readBytesBounded(allowed, "SVG embedded image") }
+            }.getOrNull() ?: continue
             if (bytes.isEmpty()) continue
+            embeddedTotal += bytes.size
             image.attr(
                 attr,
                 "data:${imageMime(file.name, bytes)};base64,${
@@ -1067,14 +1092,16 @@ class HtmlMapper(
                 }"
             )
         }
-        return resolveInlineSvg(svg.outerHtml())
+        val markup = svg.outerHtml()
+        if (markup.length > maxInlineSvgChars) return null
+        return resolveInlineSvg(markup)
     }
 
     private fun imageMime(name: String, bytes: ByteArray): String {
         val lower = name.lowercase()
+        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.ISO_8859_1)
         return when {
-            lower.endsWith(".svg") || bytes.take(256).toByteArray()
-                .decodeToString().contains("<svg", ignoreCase = true) -> "image/svg+xml"
+            lower.endsWith(".svg") || head.contains("<svg", ignoreCase = true) -> "image/svg+xml"
 
             lower.endsWith(".gif") || bytes.size >= 3 &&
                     bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
@@ -1864,6 +1891,7 @@ class HtmlMapper(
         )
         val CELL_BLOCK_TAGS = setOf("p", "div")
         val NOTE_HINT = Regex("(?:^|[-_\\s])(footnote|endnote|noteref|note)(?:$|[-_\\s])")
+        val NOTE_TOKEN_SEPARATOR = Regex("[^a-z0-9_-]+")
         val NOTE_ITEM_TAGS = setOf("li", "p", "div", "section", "aside", "note", "prodnote")
         val NOTE_CONTAINER_TOKENS = setOf(
             "footnote", "endnote", "rearnote", "doc-footnote", "doc-endnote",

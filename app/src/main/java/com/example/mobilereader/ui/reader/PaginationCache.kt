@@ -9,6 +9,7 @@ import com.example.mobilereader.data.model.INLINE_IMAGE_ID_TAG
 import com.example.mobilereader.data.model.INLINE_IMAGE_SIZE_TAG
 import com.example.mobilereader.data.model.INLINE_IMAGE_TAG
 import com.example.mobilereader.data.model.LINK_TAG
+import com.example.mobilereader.data.parser.moveFileAtomically
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -19,7 +20,7 @@ import java.security.MessageDigest
 object PaginationCache {
 
 
-    private const val FORMAT_VERSION = 10
+    private const val FORMAT_VERSION = 11
 
     @Serializable
     private class CachedPart(
@@ -48,17 +49,14 @@ object PaginationCache {
     )
 
     @Serializable
-    private class CachedPagination(
+    private class CachedHeader(
+        val version: Int = 1,
         val key: String,
         val itemCount: Int,
         val contentSignature: String,
-        val pages: List<CachedPage>,
-        val version: Int = 1,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
-
-    fun fileFor(dir: File, bookId: String): File = File(dir, "$bookId.json")
 
 
     internal fun contentSignature(items: List<ReaderItem>): String {
@@ -118,28 +116,65 @@ object PaginationCache {
         return hash.finish()
     }
 
-    fun load(file: File, key: String, items: List<ReaderItem>): List<BookPage>? =
+    fun load(
+        file: File,
+        key: String,
+        items: List<ReaderItem>,
+        expectedSignature: String? = null,
+    ): List<BookPage>? =
         runCatching {
-            if (!file.exists()) return null
-            val cached = json.decodeFromString<CachedPagination>(file.readText())
-            if (cached.version != FORMAT_VERSION ||
-                cached.key != key ||
-                cached.itemCount != items.size ||
-                cached.contentSignature != contentSignature(items)
-            ) {
-                return null
+            if (!file.isFile) return null
+            val pagesLine = file.bufferedReader(Charsets.UTF_8).use { reader ->
+                val first = reader.readLine() ?: return null
+                val header = json.decodeFromString<CachedHeader>(first)
+                if (header.version != FORMAT_VERSION ||
+                    header.key != key ||
+                    header.itemCount != items.size
+                ) {
+                    return null
+                }
+                val sig = expectedSignature ?: contentSignature(items)
+                if (header.contentSignature != sig) {
+                    return null
+                }
+                reader.readLine() ?: return null
             }
-            cached.pages.map { page ->
+            val cachedPages = json.decodeFromString<List<CachedPage>>(pagesLine)
+            if (cachedPages.isEmpty()) return null
+            cachedPages.map { page ->
+                if (page.first !in items.indices || page.firstChar < 0 || page.parts.isEmpty()) {
+                    return null
+                }
                 BookPage(
                     parts = page.parts.map { part ->
                         val element = items.getOrNull(part.item)?.element ?: return null
-                        if (part.rowS >= 0) {
-                            val table = element as? ContentElement.Table ?: return null
+                        if (element is ContentElement.Table) {
+                            if (part.start >= 0 || part.end >= 0) return null
+                            if (tableIsEmpty(element)) {
+                                if (part.rowS != 0 || part.rowE != 0 || part.hdr) return null
+                                return@map PagePart(
+                                    itemIndex = part.item,
+                                    element = element,
+                                    rowStart = 0,
+                                    rowEnd = 0,
+                                    charStart = 0,
+                                    charEnd = 0,
+                                    allowsVerticalScroll = part.vScroll,
+                                )
+                            }
+                            if (part.rowS !in element.rows.indices) return null
+                            if (part.rowE !in (part.rowS + 1)..element.rows.size) return null
+                            if (part.hdr && part.rowS == 0) return null
                             val cols = part.cols ?: return null
                             val rowHeights = part.rowH ?: return null
-                            if (rowHeights.size != table.rows.size) return null
-                            val grid = TableGrid.build(table.rows)
-                            if (grid.columnCount.coerceAtLeast(1) != cols.size) return null
+                            if (rowHeights.size != element.rows.size || rowHeights.any { it < 0 }) {
+                                return null
+                            }
+                            val grid = TableGrid.build(element.rows)
+                            if (grid.columnCount.coerceAtLeast(1) != cols.size || cols.any { it < 0 }) {
+                                return null
+                            }
+                            if (!part.tScale.isFinite() || part.tScale <= 0f) return null
                             return@map PagePart(
                                 itemIndex = part.item,
                                 element = element,
@@ -152,18 +187,26 @@ object PaginationCache {
                                     part.tScale,
                                 ),
                                 headerRepeated = part.hdr,
-                                charStart = table.rowCharStart(part.rowS),
-                                charEnd = table.rowCharStart(part.rowE),
+                                charStart = element.rowCharStart(part.rowS),
+                                charEnd = element.rowCharStart(part.rowE),
                                 allowsVerticalScroll = part.vScroll,
                             )
                         }
-                        val text = if (part.start >= 0) {
+                        if (part.rowS >= 0 || part.rowE >= 0 || part.hdr) return null
+                        if ((part.imageH != null && part.imageH <= 0) ||
+                            (part.imageW != null && part.imageW <= 0)
+                        ) {
+                            return null
+                        }
+                        val text = if (part.start >= 0 || part.end >= 0) {
                             val full = when (element) {
                                 is ContentElement.Paragraph -> element.text
                                 is ContentElement.Heading -> element.styledText
                                 else -> return null
                             }
-                            if (part.end > full.length || part.start > part.end) return null
+                            if (part.start < 0 || part.end > full.length || part.start > part.end) {
+                                return null
+                            }
                             full.subSequence(part.start, part.end)
                         } else {
                             null
@@ -186,39 +229,62 @@ object PaginationCache {
             }
         }.getOrNull()
 
-    fun save(file: File, key: String, items: List<ReaderItem>, pages: List<BookPage>) {
+    private fun tableIsEmpty(table: ContentElement.Table): Boolean = table.rows.isEmpty()
+
+    fun save(
+        file: File,
+        key: String,
+        items: List<ReaderItem>,
+        pages: List<BookPage>,
+        contentSignature: String? = null,
+    ) {
         runCatching {
-            file.parentFile?.mkdirs()
-            val cached = CachedPagination(
+            val parent = file.parentFile?.apply { mkdirs() }
+            val header = CachedHeader(
+                version = FORMAT_VERSION,
                 key = key,
                 itemCount = items.size,
-                contentSignature = contentSignature(items),
-                version = FORMAT_VERSION,
-                pages = pages.map { page ->
-                    CachedPage(
-                        first = page.firstItemIndex,
-                        firstChar = page.firstCharOffset,
-                        parts = page.parts.map { part ->
-                            CachedPart(
-                                item = part.itemIndex,
-                                start = if (part.text != null) part.charStart else -1,
-                                end = if (part.text != null) part.charEnd else -1,
-                                paraStart = part.isParagraphStart,
-                                imageH = part.imageHeightPx,
-                                imageW = part.imageWidthPx,
-                                rowS = part.rowStart,
-                                rowE = part.rowEnd,
-                                cols = part.tableLayout?.colWidthsPx?.toList(),
-                                rowH = part.tableLayout?.rowHeightsPx?.toList(),
-                                tScale = part.tableLayout?.fontScale ?: 1f,
-                                hdr = part.headerRepeated,
-                                vScroll = part.allowsVerticalScroll,
-                            )
-                        },
-                    )
-                },
+                contentSignature = contentSignature ?: contentSignature(items),
             )
-            file.writeText(json.encodeToString(CachedPagination.serializer(), cached))
+            val cachedPages = pages.map { page ->
+                CachedPage(
+                    first = page.firstItemIndex,
+                    firstChar = page.firstCharOffset,
+                    parts = page.parts.map { part ->
+                        CachedPart(
+                            item = part.itemIndex,
+                            start = if (part.text != null) part.charStart else -1,
+                            end = if (part.text != null) part.charEnd else -1,
+                            paraStart = part.isParagraphStart,
+                            imageH = part.imageHeightPx,
+                            imageW = part.imageWidthPx,
+                            rowS = part.rowStart,
+                            rowE = part.rowEnd,
+                            cols = part.tableLayout?.colWidthsPx?.toList(),
+                            rowH = part.tableLayout?.rowHeightsPx?.toList(),
+                            tScale = part.tableLayout?.fontScale ?: 1f,
+                            hdr = part.headerRepeated,
+                            vScroll = part.allowsVerticalScroll,
+                        )
+                    },
+                )
+            }
+            val partial = File.createTempFile("${file.name}.", ".tmp", parent)
+            try {
+                partial.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    writer.write(json.encodeToString(CachedHeader.serializer(), header))
+                    writer.newLine()
+                    writer.write(
+                        json.encodeToString(
+                            kotlinx.serialization.builtins.ListSerializer(CachedPage.serializer()),
+                            cachedPages,
+                        ),
+                    )
+                }
+                moveFileAtomically(partial, file)
+            } finally {
+                partial.delete()
+            }
         }
     }
 

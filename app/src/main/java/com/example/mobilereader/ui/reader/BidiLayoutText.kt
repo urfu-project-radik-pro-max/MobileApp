@@ -9,23 +9,34 @@ import com.example.mobilereader.data.model.InlineBidiMode
 class BidiLayoutText private constructor(
     val source: AnnotatedString,
     val display: AnnotatedString,
-    private val sourceStarts: IntArray,
-    private val sourceEnds: IntArray,
-    private val displayOffsets: IntArray,
+    private val sourceStarts: IntArray?,
+    private val sourceEnds: IntArray?,
+    private val displayOffsets: IntArray?,
 ) {
     val hasControls: Boolean get() = source !== display
 
 
-    fun layoutStart(sourceOffset: Int): Int =
-        sourceStarts[sourceOffset.coerceIn(0, source.length)]
+    fun layoutStart(sourceOffset: Int): Int {
+        val clamped = sourceOffset.coerceIn(0, source.length)
+        return sourceStarts?.get(clamped) ?: clamped
+    }
 
 
-    fun layoutEnd(sourceOffset: Int): Int =
-        sourceEnds[sourceOffset.coerceIn(0, source.length)]
+    fun layoutEnd(sourceOffset: Int): Int {
+        val clamped = sourceOffset.coerceIn(0, source.length)
+        return sourceEnds?.get(clamped) ?: clamped
+    }
 
 
-    fun sourceOffset(layoutOffset: Int): Int =
-        displayOffsets[layoutOffset.coerceIn(0, display.length)]
+    fun sourceOffset(layoutOffset: Int): Int {
+        val clamped = layoutOffset.coerceIn(0, display.length)
+        return displayOffsets?.get(clamped) ?: clamped
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BidiLayoutText && source == other.source)
+
+    override fun hashCode(): Int = source.hashCode()
 
     companion object {
         fun of(source: AnnotatedString): BidiLayoutText {
@@ -88,10 +99,8 @@ class BidiLayoutText private constructor(
             )
         }
 
-        private fun identity(source: AnnotatedString): BidiLayoutText {
-            val offsets = IntArray(source.length + 1) { it }
-            return BidiLayoutText(source, source, offsets, offsets, offsets)
-        }
+        private fun identity(source: AnnotatedString): BidiLayoutText =
+            BidiLayoutText(source, source, null, null, null)
 
 
         private fun copyAnnotations(
@@ -101,39 +110,49 @@ class BidiLayoutText private constructor(
             ends: IntArray,
         ): AnnotatedString {
             val builder = AnnotatedString.Builder(displayText)
-            fun mappedStart(offset: Int) = starts[offset.coerceIn(0, source.length)]
-            fun mappedEnd(offset: Int) = ends[offset.coerceIn(0, source.length)]
+            fun mappedRange(start: Int, end: Int): Pair<Int, Int> {
+                val safeStart = start.coerceIn(0, source.length)
+                val safeEnd = end.coerceIn(safeStart, source.length)
+                if (safeStart == safeEnd) {
+                    val at = starts[safeStart]
+                    return at to at
+                }
+                val mappedStart = starts[safeStart]
+                val mappedEnd = ends[safeEnd]
+                return if (mappedStart <= mappedEnd) mappedStart to mappedEnd else mappedStart to mappedStart
+            }
 
             for (range in source.spanStyles) {
-                builder.addStyle(range.item, mappedStart(range.start), mappedEnd(range.end))
+                val (start, end) = mappedRange(range.start, range.end)
+                builder.addStyle(range.item, start, end)
             }
             for (range in source.paragraphStyles) {
-                builder.addStyle(range.item, mappedStart(range.start), mappedEnd(range.end))
+                val (start, end) = mappedRange(range.start, range.end)
+                builder.addStyle(range.item, start, end)
             }
             for (range in source.getStringAnnotations(0, source.length)) {
                 if (range.tag == BIDI_TAG) continue
+                val (start, end) = mappedRange(range.start, range.end)
                 builder.addStringAnnotation(
                     range.tag,
                     range.item,
-                    mappedStart(range.start),
-                    mappedEnd(range.end),
+                    start,
+                    end,
                 )
             }
             for (range in source.getTtsAnnotations(0, source.length)) {
+                val (start, end) = mappedRange(range.start, range.end)
                 builder.addTtsAnnotation(
                     range.item,
-                    mappedStart(range.start),
-                    mappedEnd(range.end),
+                    start,
+                    end,
                 )
             }
             for (range in source.getLinkAnnotations(0, source.length)) {
+                val (start, end) = mappedRange(range.start, range.end)
                 when (val link = range.item) {
-                    is LinkAnnotation.Url -> builder.addLink(
-                        link, mappedStart(range.start), mappedEnd(range.end),
-                    )
-                    is LinkAnnotation.Clickable -> builder.addLink(
-                        link, mappedStart(range.start), mappedEnd(range.end),
-                    )
+                    is LinkAnnotation.Url -> builder.addLink(link, start, end)
+                    is LinkAnnotation.Clickable -> builder.addLink(link, start, end)
                 }
             }
             return builder.toAnnotatedString()

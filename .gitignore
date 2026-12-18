@@ -21,3 +21,6 @@ backend/certs/ca_bundle.pem
 
 # Отчёты (генерируются скриптом)
 backend/report.md
+
+.gitignore
+.agents

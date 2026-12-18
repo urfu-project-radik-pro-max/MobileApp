@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -61,7 +60,6 @@ import com.example.mobilereader.MainActivity
 import com.example.mobilereader.R
 import com.example.mobilereader.VolumeKeyPhase
 import com.example.mobilereader.data.AppSettings
-import com.example.mobilereader.data.AppTheme
 import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.TranslationSettings
 import com.example.mobilereader.data.model.Book
@@ -75,7 +73,6 @@ import com.example.mobilereader.ui.reader.selection.SelectionHandles
 import com.example.mobilereader.ui.reader.selection.SelectionText
 import com.example.mobilereader.ui.reader.selection.bookSelectionGestures
 import com.example.mobilereader.ui.displayTitle
-import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.appColorSchemeFor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -87,6 +84,9 @@ fun ReaderScreen(
     bookId: String,
     onBack: () -> Unit,
     onMissing: () -> Unit,
+    onDeleteBook: () -> Unit = {},
+    onOpenProfileSettings: () -> Unit = {},
+    systemBarsActive: Boolean = true,
 ) {
     val viewModel: ReaderViewModel =
         viewModel(key = "reader-$bookId", factory = ReaderViewModel.factory(bookId))
@@ -98,7 +98,7 @@ fun ReaderScreen(
 
     var chromeVisible by rememberSaveable { mutableStateOf(false) }
     val readerTheme = appSettings.theme
-    SystemBarsEffect(readerTheme, chromeVisible)
+    SystemBarsEffect(readerTheme, chromeVisible, active = systemBarsActive)
 
     when (val current = state) {
         ReaderState.Missing -> LaunchedEffect(bookId) { onMissing() }
@@ -143,65 +143,9 @@ fun ReaderScreen(
             onShowChrome = { chromeVisible = true },
             onHideChrome = { chromeVisible = false },
             onBack = onBack,
+            onDeleteBook = onDeleteBook,
+            onOpenProfileSettings = onOpenProfileSettings,
         )
-    }
-}
-
-@Preview(name = "Reader · light", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun ReaderLightPreview() = ReaderPagePreview(AppTheme.WHITE)
-
-@Preview(name = "Reader · Dark", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun ReaderDarkPreview() = ReaderPagePreview(AppTheme.OLED)
-
-@Composable
-private fun ReaderPagePreview(theme: AppTheme) {
-    MobileReaderTheme(theme) {
-        val colors = readerColors(theme)
-        val settings = ReaderSettings()
-        val appSettings = AppSettings()
-        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
-            val contentWidth = maxWidth - 40.dp
-            Column {
-                ReaderTopBar(
-                    visible = true,
-                    title = "The Hound of the Baskervilles",
-                    author = "Arthur Conan Doyle",
-                    colors = colors,
-                    searchVisible = false,
-                    searchQuery = "",
-                    onQueryChange = {},
-                    onSearch = {},
-                    menuExpanded = false,
-                    onMenuExpandedChange = {},
-                    onSectionSelected = {},
-                    onBack = {},
-                    onCloseSearch = {},
-                )
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 32.dp)) {
-                    val elements = listOf(
-                        ContentElement.Heading("Chapter One", level = 1),
-                        ContentElement.Paragraph(AnnotatedString("The road wound across the dark moor. Beyond the hills, a single window glowed in the gathering mist.")),
-                        ContentElement.Paragraph(AnnotatedString("She stopped at the gate and listened. The wind moved through the grass, carrying a voice she could not quite understand.")),
-                        ContentElement.Paragraph(AnnotatedString("Every unfamiliar word seemed to belong to the place itself, as though the landscape had invented its own language.")),
-                    )
-                    elements.forEach { element ->
-                        RenderPart(
-                            element = element,
-                            textOverride = null,
-                            isParagraphStart = true,
-                            imageHeightPx = null,
-                            settings = settings,
-                            appSettings = appSettings,
-                            fontSize = settings.fontSizeSp,
-                            colors = colors,
-                            contentWidth = contentWidth,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -216,6 +160,8 @@ private fun ReaderContent(
     onShowChrome: () -> Unit,
     onHideChrome: () -> Unit,
     onBack: () -> Unit,
+    onDeleteBook: () -> Unit = {},
+    onOpenProfileSettings: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -237,6 +183,9 @@ private fun ReaderContent(
         mutableStateOf(false)
     }
     var tutorialExampleVisible by rememberSaveable(ready.book.id) {
+        mutableStateOf(false)
+    }
+    var bookFinishedDialogVisible by rememberSaveable(ready.book.id) {
         mutableStateOf(false)
     }
     var selectedSettingsCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -292,6 +241,7 @@ private fun ReaderContent(
         viewModel = viewModel,
         searchVisible = searchVisible,
         linkedDocumentId = linkedDocumentId,
+        blocked = bookFinishedDialogVisible,
     )
 
     val selection = remember { SelectionController() }
@@ -314,7 +264,7 @@ private fun ReaderContent(
     LaunchedEffect(returnTimeout) { viewModel.setReturnTimeoutMillis(returnTimeout) }
     val navigationBackAvailable = navigationReturnLocation != null
     val pagination by viewModel.pagination.collectAsStateWithLifecycle()
-    val paginationReady = pagination != null
+    val paginationReady = pagination?.pages?.isNotEmpty() == true
 
     LaunchedEffect(readerTutorialPending, tutorialStep, tutorialDismissedForVisit, paginationReady) {
         if (ReaderTutorialController.shouldAutoStart(
@@ -536,6 +486,11 @@ private fun ReaderContent(
                     searchHighlight = null
                 }
             },
+            onBookFinished = {
+                if (tutorialStep == null) {
+                    bookFinishedDialogVisible = true
+                }
+            },
             searchHighlight = searchHighlight,
             brightnessHandlers = brightnessController.handlers,
             turnController = turnController,
@@ -691,7 +646,7 @@ private fun ReaderContent(
             panelFraction = { panelFraction.floatValue },
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height },
+                .onSizeChanged { if (topBarHeightPx != it.height) topBarHeightPx = it.height },
         )
 
         ReaderBottomChrome(
@@ -725,7 +680,7 @@ private fun ReaderContent(
             highlighted = tutorialStep == ReaderTutorialStep.BOTTOM_CONTROLS ||
                 tutorialStep == ReaderTutorialStep.READING_SETTINGS ||
                 tutorialStep == ReaderTutorialStep.TRANSLATION_SETTINGS,
-            onBarHeightChanged = { bottomBarHeightPx = it },
+            onBarHeightChanged = { if (bottomBarHeightPx != it) bottomBarHeightPx = it },
             viewModel = viewModel,
             closeSignal = closeBottomPanelSignal,
             onSettingsOpen = {
@@ -733,6 +688,7 @@ private fun ReaderContent(
                 selectedPanel = null
                 searchVisible = false
             },
+            onOpenProfileSettings = onOpenProfileSettings,
         )
 
         tutorialStep?.let { activeStep ->
@@ -813,6 +769,17 @@ private fun ReaderContent(
         },
         tutorialExampleVisible = tutorialExampleVisible,
         onDismissTutorialExample = { tutorialExampleVisible = false },
+        bookFinishedDialogVisible = bookFinishedDialogVisible,
+        bookTitle = (liveBook ?: ready.book).displayTitle(),
+        onContinueReading = { bookFinishedDialogVisible = false },
+        onDeleteBook = {
+            bookFinishedDialogVisible = false
+            onDeleteBook()
+        },
+        onLeaveBook = {
+            bookFinishedDialogVisible = false
+            onBack()
+        },
     )
 }
 
@@ -931,10 +898,12 @@ private fun VolumeKeyPagingEffect(
     viewModel: ReaderViewModel,
     searchVisible: Boolean,
     linkedDocumentId: String?,
+    blocked: Boolean = false,
 ) {
     val mainActivity = LocalActivity.current as? MainActivity
     val currentSearchVisible by rememberUpdatedState(searchVisible)
     val currentLinkedDocumentId by rememberUpdatedState(linkedDocumentId)
+    val currentBlocked by rememberUpdatedState(blocked)
     DisposableEffect(mainActivity, turnController) {
         val handler: (Boolean, VolumeKeyPhase) -> Boolean = handler@{ forward, phase ->
             when (phase) {
@@ -942,6 +911,7 @@ private fun VolumeKeyPagingEffect(
                     if (!viewModel.appSettings.value.volumeKeyPaging) return@handler false
                     if (currentSearchVisible) return@handler false
                     if (currentLinkedDocumentId != null) return@handler false
+                    if (currentBlocked) return@handler false
                     turnController.press(forward)
                 }
 
@@ -1001,6 +971,7 @@ private fun ReaderSelectionSurface(
     seekPosition: ReaderReturnLocation.Main?,
     onSeekPositionConsumed: () -> Unit,
     onToggleChrome: () -> Unit,
+    onBookFinished: () -> Unit,
     searchHighlight: String?,
     brightnessHandlers: BrightnessHandlers,
     turnController: VolumeTurnController,
@@ -1012,7 +983,10 @@ private fun ReaderSelectionSurface(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onPlaced { selection.space = it }
+            .onPlaced {
+                selection.space = it
+                selection.notifyGeometryChanged()
+            }
             .pointerInput(selection) { bookSelectionGestures(selection, haptics) }
             .magnifier(sourceCenter = { selection.magnifierSource() }),
     ) {
@@ -1030,6 +1004,7 @@ private fun ReaderSelectionSurface(
             seekPosition = seekPosition,
             onSeekPositionConsumed = onSeekPositionConsumed,
             onToggleChrome = onToggleChrome,
+            onBookFinished = onBookFinished,
             searchHighlight = searchHighlight,
             brightnessHandlers = brightnessHandlers,
             turnController = turnController,
@@ -1079,9 +1054,9 @@ private fun ReaderSectionOverlay(
                     ready = ready,
                     book = liveBook,
                     currentChapter = ready.chapterAt(displayedIndex),
-                    chapterStartPages = searchPages?.map { it.firstItemIndex }?.let { pageStarts ->
-                        ready.chapterStarts.map { start ->
-                            pageStarts.indexOfLast { it <= start }.coerceAtLeast(0)
+                    chapterStartPages = remember(searchPages, ready) {
+                        searchPages?.takeIf { it.isNotEmpty() }?.let { pages ->
+                            ReaderNavigationPolicy.chapterStartPages(pages, ready.chapterStarts)
                         }
                     },
                     section = section,
@@ -1166,6 +1141,7 @@ private fun BoxScope.ReaderBottomChrome(
     viewModel: ReaderViewModel,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
 ) {
     val currentChapter = ready.chapterAt(displayedIndex)
     val pageInfo = ReaderNavigationPolicy.completePagePosition(pagePosition, fullPages)
@@ -1174,9 +1150,7 @@ private fun BoxScope.ReaderBottomChrome(
         if (fullPages.isNullOrEmpty()) {
             null
         } else {
-            ready.chapterStarts.map { start ->
-                fullPages.indexOfLast { page -> page.firstItemIndex <= start }.coerceAtLeast(0)
-            }
+            ReaderNavigationPolicy.chapterStartPages(fullPages, ready.chapterStarts)
         }
     }
     val pagesReady = pageInfo != null && chapterStartPages != null
@@ -1272,6 +1246,7 @@ private fun BoxScope.ReaderBottomChrome(
         onSettingsCategorySelected = onSettingsCategorySelected,
         closeSignal = closeSignal,
         onSettingsOpen = onSettingsOpen,
+        onOpenProfileSettings = onOpenProfileSettings,
         tutorialPanelOpen = tutorialPanelOpen,
         highlighted = highlighted,
         onBarHeightChanged = onBarHeightChanged,
@@ -1307,6 +1282,11 @@ private fun ReaderModalOverlays(
     onDismissTranslation: () -> Unit,
     tutorialExampleVisible: Boolean,
     onDismissTutorialExample: () -> Unit,
+    bookFinishedDialogVisible: Boolean,
+    bookTitle: String,
+    onContinueReading: () -> Unit,
+    onDeleteBook: () -> Unit,
+    onLeaveBook: () -> Unit,
 ) {
     if (!paginationReady) {
         Box(
@@ -1387,6 +1367,15 @@ private fun ReaderModalOverlays(
             onRetry = {},
             onDismiss = onDismissTutorialExample,
             exampleBadge = stringResource(R.string.reader_tutorial_example_badge),
+        )
+    }
+
+    if (bookFinishedDialogVisible) {
+        BookFinishedDialog(
+            bookTitle = bookTitle,
+            onContinueReading = onContinueReading,
+            onDeleteBook = onDeleteBook,
+            onLeaveBook = onLeaveBook,
         )
     }
 }

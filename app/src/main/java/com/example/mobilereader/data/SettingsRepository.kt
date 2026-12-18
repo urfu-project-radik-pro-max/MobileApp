@@ -2,6 +2,7 @@ package com.example.mobilereader.data
 
 import android.content.Context
 import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.MutablePreferences
@@ -15,6 +16,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.mobilereader.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import kotlinx.serialization.KSerializer
@@ -105,6 +107,19 @@ data class TranslationSettings(
     val serverAddress: String = defaultTranslationServerAddress,
 )
 
+@kotlinx.serialization.Serializable
+enum class ExplanationLanguage(val code: String) {
+    ENGLISH("en"),
+    RUSSIAN("ru"),
+}
+
+val AI_CONTEXT_PARAGRAPH_OPTIONS: List<Int> = listOf(1, 3, 5, 7)
+
+data class AiSettings(
+    val explanationLanguage: ExplanationLanguage = ExplanationLanguage.RUSSIAN,
+    val paragraphsSentToAi: Int = 3,
+)
+
 
 private val Context.settingsDataStore by preferencesDataStore(
     name = "reader_settings",
@@ -152,7 +167,41 @@ internal object ReaderTutorialSettingsStore {
     }
 }
 
-class SettingsRepository(private val context: Context) {
+internal object AiSettingsStore {
+    private val explanationLanguage = stringPreferencesKey("ai_explanation_language")
+    private val paragraphsSentToAi = intPreferencesKey("ai_paragraphs_sent_to_ai")
+
+    fun normalizeParagraphCount(count: Int): Int =
+        if (count in AI_CONTEXT_PARAGRAPH_OPTIONS) count else 3
+
+    fun read(preferences: Preferences): AiSettings {
+        val storedLang = preferences[explanationLanguage]
+        val language = storedLang
+            ?.let { name -> ExplanationLanguage.entries.firstOrNull { it.name == name } }
+            ?: ExplanationLanguage.RUSSIAN
+        val paragraphs = normalizeParagraphCount(preferences[paragraphsSentToAi] ?: 3)
+        return AiSettings(
+            explanationLanguage = language,
+            paragraphsSentToAi = paragraphs,
+        )
+    }
+
+    fun write(preferences: MutablePreferences, settings: AiSettings) {
+        preferences[explanationLanguage] = settings.explanationLanguage.name
+        preferences[paragraphsSentToAi] = normalizeParagraphCount(settings.paragraphsSentToAi)
+    }
+}
+
+class SettingsRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val onAppearanceSaved: (AppTheme, Boolean) -> Unit,
+) {
+    constructor(context: Context) : this(
+        dataStore = context.settingsDataStore,
+        onAppearanceSaved = { theme, dynamicColor ->
+            rememberBootAppearance(context, theme, dynamicColor)
+        },
+    )
 
     private object Keys {
         val fontSize = floatPreferencesKey("font_size_sp")
@@ -177,7 +226,7 @@ class SettingsRepository(private val context: Context) {
 
 
     private val safeData: Flow<Preferences> =
-        context.settingsDataStore.data.catch { error ->
+        dataStore.data.catch { error ->
             if (error is IOException || error is CorruptionException) {
                 emit(emptyPreferences())
             } else {
@@ -186,10 +235,10 @@ class SettingsRepository(private val context: Context) {
         }
 
     val settings: Flow<ReaderSettings> =
-        safeData.map { it.readReaderSettings() }
+        safeData.map { it.readReaderSettings() }.distinctUntilChanged()
 
     val appSettings: Flow<AppSettings> =
-        safeData.map { it.readAppSettings() }
+        safeData.map { it.readAppSettings() }.distinctUntilChanged()
 
     val translationSettings: Flow<TranslationSettings> =
         safeData.map { preferences ->
@@ -198,19 +247,30 @@ class SettingsRepository(private val context: Context) {
                 instruction = preferences[Keys.translationInstruction].orEmpty(),
                 serverAddress = preferences[Keys.translationServerAddress] ?: defaultTranslationServerAddress,
             )
-        }
+        }.distinctUntilChanged()
 
     val readerTutorialPending: Flow<Boolean> =
-        safeData.map(ReaderTutorialSettingsStore::readPending)
+        safeData.map(ReaderTutorialSettingsStore::readPending).distinctUntilChanged()
+
+    val aiSettings: Flow<AiSettings> =
+        safeData.map(AiSettingsStore::read).distinctUntilChanged()
 
     suspend fun setReaderTutorialPending(pending: Boolean) {
-        context.settingsDataStore.edit { preferences ->
+        dataStore.edit { preferences ->
             ReaderTutorialSettingsStore.writePending(preferences, pending)
         }
     }
 
+    suspend fun updateAiSettings(transform: (AiSettings) -> AiSettings) {
+        dataStore.edit { preferences ->
+            val current = AiSettingsStore.read(preferences)
+            val updated = transform(current)
+            AiSettingsStore.write(preferences, updated)
+        }
+    }
+
     suspend fun updateTranslationSettings(transform: (TranslationSettings) -> TranslationSettings) {
-        context.settingsDataStore.edit { preferences ->
+        dataStore.edit { preferences ->
             val current = TranslationSettings(
                 contextPageCount = (preferences[Keys.translationContextPageCount] ?: 2).coerceIn(1, 5),
                 instruction = preferences[Keys.translationInstruction].orEmpty(),
@@ -224,7 +284,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun update(transform: (ReaderSettings) -> ReaderSettings) {
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val updated = transform(prefs.readReaderSettings())
             prefs[Keys.fontSize] = updated.fontSizeSp
             prefs[Keys.lineHeight] = updated.lineHeight
@@ -240,7 +300,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateApp(transform: (AppSettings) -> AppSettings) {
         var saved: AppSettings? = null
-        context.settingsDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val updated = transform(prefs.readAppSettings())
             saved = updated
             prefs[Keys.appTheme] = updated.theme.name
@@ -251,7 +311,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.autoHideReturnButton] = updated.autoHideReturnButton
             prefs[Keys.autoInvertImages] = updated.autoInvertImages
         }
-        saved?.let { rememberBootAppearance(context, it.theme, it.dynamicColor) }
+        saved?.let { onAppearanceSaved(it.theme, it.dynamicColor) }
     }
 
     private fun Preferences.readReaderSettings(): ReaderSettings {

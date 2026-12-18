@@ -2,6 +2,7 @@ package com.example.mobilereader.ui.reader
 
 import com.example.mobilereader.data.model.BookFont
 import java.io.File
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 
 
@@ -39,16 +40,42 @@ private data class EmbeddedFontRecord(
     val fileState: String,
 )
 
+private const val FULL_HASH_THRESHOLD_BYTES = 16_384L
+private const val FONT_SAMPLE_BYTES = 4_096
+
 private fun fontFileState(file: File): String {
     if (!file.isFile) return "missing"
     return runCatching {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                if (read > 0) digest.update(buffer, 0, read)
+        val length = file.length()
+        for (shift in 56 downTo 0 step 8) {
+            digest.update((length ushr shift).toByte())
+        }
+        RandomAccessFile(file, "r").use { input ->
+            if (length <= FULL_HASH_THRESHOLD_BYTES) {
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) digest.update(buffer, 0, read)
+                }
+            } else {
+                val sample = ByteArray(FONT_SAMPLE_BYTES)
+                val offsets = longArrayOf(
+                    0L,
+                    ((length / 2L) - (FONT_SAMPLE_BYTES / 2L)).coerceAtLeast(0L),
+                    (length - FONT_SAMPLE_BYTES).coerceAtLeast(0L),
+                )
+                for (offset in offsets) {
+                    input.seek(offset)
+                    var remaining = FONT_SAMPLE_BYTES
+                    while (remaining > 0) {
+                        val read = input.read(sample, 0, remaining)
+                        if (read <= 0) break
+                        digest.update(sample, 0, read)
+                        remaining -= read
+                    }
+                }
             }
         }
         "bytes:${digest.digest().toLowerHex()}"
@@ -60,12 +87,14 @@ private fun fontFileState(file: File): String {
 
 private fun MessageDigest.updateFramed(value: String) {
     val bytes = value.toByteArray(Charsets.UTF_8)
-    update(byteArrayOf(
-        (bytes.size ushr 24).toByte(),
-        (bytes.size ushr 16).toByte(),
-        (bytes.size ushr 8).toByte(),
-        bytes.size.toByte(),
-    ))
+    update(
+        byteArrayOf(
+            (bytes.size ushr 24).toByte(),
+            (bytes.size ushr 16).toByte(),
+            (bytes.size ushr 8).toByte(),
+            bytes.size.toByte(),
+        )
+    )
     update(bytes)
 }
 

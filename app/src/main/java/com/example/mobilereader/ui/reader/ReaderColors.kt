@@ -4,7 +4,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import com.example.mobilereader.data.AppTheme
-import com.example.mobilereader.ui.theme.FixedWhiteColors
 import com.example.mobilereader.ui.theme.colorSchemeFor
 import com.example.mobilereader.ui.theme.isDark
 
@@ -19,7 +18,6 @@ data class ReaderColors(
     val accent: Color,
     val quoteHighlight: Color,
     val selection: Color,
-    val idiomHighlight: Color,
 )
 
 
@@ -41,9 +39,5 @@ fun readerColors(
         selection = chromeScheme.primary.copy(
             alpha = if (theme.isDark()) 0.45f else 0.34f,
         ),
-        idiomHighlight = when (theme) {
-            AppTheme.WHITE -> FixedWhiteColors.idiomHighlight
-            AppTheme.OLED -> pageScheme.primary.copy(alpha = 0.18f)
-        },
     )
 }

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
@@ -81,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -213,7 +215,11 @@ private fun ReaderReturnButton(
 }
 
 @Composable
-internal fun SystemBarsEffect(theme: AppTheme, chromeVisible: Boolean) {
+internal fun SystemBarsEffect(
+    theme: AppTheme,
+    chromeVisible: Boolean,
+    active: Boolean = true,
+) {
     val activity = LocalActivity.current
     val currentTheme by rememberUpdatedState(theme)
     val chromeScheme = MaterialTheme.colorScheme
@@ -221,7 +227,8 @@ internal fun SystemBarsEffect(theme: AppTheme, chromeVisible: Boolean) {
         readerColors(theme, chromeScheme)
     }
 
-    LaunchedEffect(theme, chromeVisible, colors) {
+    LaunchedEffect(theme, chromeVisible, colors, active) {
+        if (!active) return@LaunchedEffect
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !theme.isDark()
@@ -551,6 +558,7 @@ internal fun ReaderBottomBar(
     onSettingsCategorySelected: (Int) -> Unit,
     closeSignal: Int,
     onSettingsOpen: () -> Unit,
+    onOpenProfileSettings: () -> Unit = {},
     tutorialPanelOpen: Boolean? = null,
     highlighted: Boolean = false,
     onBarHeightChanged: (Int) -> Unit = {},
@@ -569,10 +577,11 @@ internal fun ReaderBottomBar(
     val navBottomPx = with(density) {
         WindowInsets.systemBarsIgnoringVisibility.asPaddingValues().calculateBottomPadding().toPx()
     }
-    var barChromePx by remember { mutableFloatStateOf(with(density) { 190.dp.toPx() }) }
-    val fullPx = (
+    val defaultBarChromePx = with(density) { 190.dp.toPx() }
+    val barChromePx = remember { floatArrayOf(defaultBarChromePx) }
+    fun fullPx(): Float = (
         windowHeightPx - statusTopPx - navBottomPx -
-            with(density) { 16.dp.toPx() } - barChromePx
+            with(density) { 16.dp.toPx() } - barChromePx[0]
         ).coerceAtLeast(halfPx)
     val panelMotion = remember(scope) { ReaderPanelMotion(scope) }
     val panelHeight = panelMotion.height
@@ -594,11 +603,12 @@ internal fun ReaderBottomBar(
 
     fun settleWithVelocity(velocity: Float) {
         val position = panelHeight.value
-        val anchors = listOf(0f, halfPx, fullPx)
+        val maxHeightPx = fullPx()
+        val anchors = listOf(0f, halfPx, maxHeightPx)
         val target = when {
-            velocity < -2500f -> fullPx
+            velocity < -2500f -> maxHeightPx
             velocity > 2500f -> 0f
-            velocity < -400f -> anchors.filter { it > position + 1f }.minOrNull() ?: fullPx
+            velocity < -400f -> anchors.filter { it > position + 1f }.minOrNull() ?: maxHeightPx
             velocity > 400f -> anchors.filter { it < position - 1f }.maxOrNull() ?: 0f
             else -> anchors.minByOrNull { abs(it - position) } ?: 0f
         }
@@ -610,7 +620,7 @@ internal fun ReaderBottomBar(
         orientation = Orientation.Vertical,
         onDragStarted = { panelMotion.startDrag() },
         state = rememberDraggableState { delta ->
-            panelMotion.snapTo((panelHeight.value - delta).coerceIn(0f, fullPx))
+            panelMotion.snapTo((panelHeight.value - delta).coerceIn(0f, fullPx()))
         },
         onDragStopped = { velocity -> settleWithVelocity(velocity) },
     )
@@ -625,8 +635,10 @@ internal fun ReaderBottomBar(
 
     LaunchedEffect(closeSignal) { if (closeSignal > 0) panelMotion.snapTo(0f) }
 
-    LaunchedEffect(visible) {
-        if (!visible) {
+    val visibilityState = remember { MutableTransitionState(visible) }
+    visibilityState.targetState = visible
+    LaunchedEffect(visibilityState.isIdle, visibilityState.currentState) {
+        if (visibilityState.isIdle && !visibilityState.currentState) {
             panelMotion.snapTo(0f)
         }
     }
@@ -645,7 +657,7 @@ internal fun ReaderBottomBar(
     }
 
     AnimatedVisibility(
-        visible = visible,
+        visibleState = visibilityState,
         modifier = modifier,
         enter = slideInVertically { it } + fadeIn(),
         exit = slideOutVertically { it } + fadeOut(),
@@ -658,7 +670,7 @@ internal fun ReaderBottomBar(
                         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
                     ).asPaddingValues(),
                 )
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
             ReaderReturnAffordance(
                 visible = showReturnButton && showReturnAffordance,
@@ -680,10 +692,10 @@ internal fun ReaderBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onSizeChanged { size ->
-                        if (panelHeight.value <= 0.5f) barChromePx = size.height.toFloat()
+                        if (panelHeight.value <= 0.5f) barChromePx[0] = size.height.toFloat()
                     },
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     val handleDescription = stringResource(
                         if (panelMotion.isOpen) {
                             R.string.reader_settings_handle_close
@@ -745,7 +757,12 @@ internal fun ReaderBottomBar(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Spacer(Modifier.width(48.dp))
+                        TonalBarButton(
+                            icon = Icons.Rounded.Person,
+                            contentDescription = stringResource(R.string.reader_profile_settings),
+                            colors = colors,
+                            onClick = onOpenProfileSettings,
+                        )
                         val titleLines = remember(chapterLabel) { splitChapterTitle(chapterLabel) }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -860,8 +877,6 @@ private fun ReaderProgressRows(
     Spacer(Modifier.height(6.dp))
     ProgressRow(
         label = stringResource(R.string.reader_track_book).uppercase(locale),
-        labelWidth = 48.dp,
-        valueWidth = 60.dp,
         fraction = bookFraction.coerceIn(0f, 1f),
         onSeek = onSeekBook,
         colors = colors,
@@ -886,6 +901,10 @@ private fun ProgressRow(
     showValue: Boolean = true,
 ) {
     val haptics = LocalHapticFeedback.current
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val normalizedSegments = remember(segments) {
+        segments.filter { it > 0.001f && it < 0.999f }.distinct().sorted()
+    }
     var dragValue by remember { mutableStateOf<Float?>(null) }
     var dragging by remember { mutableStateOf(false) }
     val shown = (dragValue ?: fraction).coerceIn(0f, 1f)
@@ -919,7 +938,7 @@ private fun ProgressRow(
                     detectTapGestures { offset ->
                         val value = (offset.x / size.width).coerceIn(0f, 1f)
                         dragValue = value
-                        if (onSeek(value)) {
+                        if (currentOnSeek(value)) {
                             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                         } else {
                             dragValue = null
@@ -935,7 +954,7 @@ private fun ProgressRow(
                         onDragEnd = {
                             haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
                             dragging = false
-                            val committed = dragValue?.let(onSeek) == true
+                            val committed = dragValue?.let(currentOnSeek) == true
                             if (!committed) dragValue = null
                         },
                         onDragCancel = {
@@ -957,86 +976,101 @@ private fun ProgressRow(
         ) {
             val active = colors.accent
             val inactive = colors.secondaryText.copy(alpha = 0.25f)
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width
-                val trackHeight = 6.dp.toPx()
-                val top = (size.height - trackHeight) / 2
-                val radius = CornerRadius(trackHeight / 2)
+            val tickColor = colors.chrome.copy(alpha = 0.7f)
+            Spacer(
+                Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val trackHeight = 6.dp.toPx()
+                        val top = (size.height - trackHeight) / 2
+                        val radius = CornerRadius(trackHeight / 2)
+                        val minStep = 4.dp.toPx()
+                        val bounds = mutableListOf(0f)
+                        var lastBound = 0f
+                        for (s in normalizedSegments) {
+                            if ((s - lastBound) * w >= minStep) {
+                                bounds.add(s)
+                                lastBound = s
+                            }
+                        }
+                        if ((1f - lastBound) * w >= minStep || bounds.size == 1) {
+                            bounds.add(1f)
+                        } else {
+                            bounds[bounds.lastIndex] = 1f
+                        }
+                        val tickWidth = 1.dp.toPx()
+                        val thumbWidth = 4.dp.toPx()
+                        val thumbHeight = 18.dp.toPx()
+                        val thumbTop = (size.height - thumbHeight) / 2
 
-                val minStep = 4.dp.toPx()
-                val bounds = mutableListOf(0f)
-                val raw = segments.filter { it > 0.001f && it < 0.999f }.distinct().sorted()
-                var lastBound = 0f
-                for (s in raw) {
-                    if ((s - lastBound) * w >= minStep) {
-                        bounds.add(s)
-                        lastBound = s
-                    }
-                }
-                if ((1f - lastBound) * w >= minStep || bounds.size == 1) {
-                    bounds.add(1f)
-                } else {
-                    bounds[bounds.lastIndex] = 1f
-                }
-
-                val position = shown * w
-
-                drawRoundRect(
-                    color = inactive,
-                    topLeft = Offset(0f, top),
-                    size = Size(w, trackHeight),
-                    cornerRadius = radius,
-                )
-
-                if (position > 0) {
-                    drawRoundRect(
-                        color = active,
-                        topLeft = Offset(0f, top),
-                        size = Size(position, trackHeight),
-                        cornerRadius = radius,
-                    )
-                }
-
-                val tickWidth = 1.dp.toPx()
-                for (i in 1 until bounds.size - 1) {
-                    val x = bounds[i] * w
-                    drawRect(
-                        color = colors.chrome.copy(alpha = 0.7f),
-                        topLeft = Offset(x - tickWidth / 2, top),
-                        size = Size(tickWidth, trackHeight)
-                    )
-                }
-
-                val thumbWidth = 4.dp.toPx()
-                val thumbHeight = 18.dp.toPx()
-                val thumbX = position.coerceIn(thumbWidth / 2, w - thumbWidth / 2)
-                drawRoundRect(
-                    color = active,
-                    topLeft = Offset(thumbX - thumbWidth / 2, (size.height - thumbHeight) / 2),
-                    size = Size(thumbWidth, thumbHeight),
-                    cornerRadius = CornerRadius(thumbWidth / 2),
-                )
-            }
+                        onDrawBehind {
+                            val position = shown * w
+                            drawRoundRect(
+                                color = inactive,
+                                topLeft = Offset(0f, top),
+                                size = Size(w, trackHeight),
+                                cornerRadius = radius,
+                            )
+                            if (position > 0) {
+                                drawRoundRect(
+                                    color = active,
+                                    topLeft = Offset(0f, top),
+                                    size = Size(position, trackHeight),
+                                    cornerRadius = radius,
+                                )
+                            }
+                            for (i in 1 until bounds.size - 1) {
+                                val x = bounds[i] * w
+                                drawRect(
+                                    color = tickColor,
+                                    topLeft = Offset(x - tickWidth / 2, top),
+                                    size = Size(tickWidth, trackHeight),
+                                )
+                            }
+                            val thumbX = position.coerceIn(thumbWidth / 2, w - thumbWidth / 2)
+                            drawRoundRect(
+                                color = active,
+                                topLeft = Offset(thumbX - thumbWidth / 2, thumbTop),
+                                size = Size(thumbWidth, thumbHeight),
+                                cornerRadius = CornerRadius(thumbWidth / 2),
+                            )
+                        }
+                    },
+            )
         }
         val locale = LocalConfiguration.current.locales[0]
         val integerFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
         val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
-        val leftWord = stringResource(R.string.reader_percent_left)
+        val remainingTemplate = stringResource(R.string.reader_percent_left, "\u0000")
+        val placeholderIndex = remainingTemplate.indexOf('\u0000')
         Text(
             text = buildAnnotatedString {
                 if (!showValue) {
                     withStyle(SpanStyle(color = colors.secondaryText)) { append("…") }
                     return@buildAnnotatedString
                 }
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
-                    append(
-                        pagesLeftOf?.let { integerFormat.format(it(shown)) }
-                            ?: percentFormat.format(1f - shown),
-                    )
-                }
-                withStyle(SpanStyle(color = colors.secondaryText)) {
-                    append(" ")
-                    append(leftWord)
+                val formattedValue = pagesLeftOf?.let { integerFormat.format(it(shown)) }
+                    ?: percentFormat.format(1f - shown)
+                        .replace("\u00A0%", "%")
+                        .replace("\u202F%", "%")
+                        .replace(" %", "%")
+                if (placeholderIndex >= 0) {
+                    val prefix = remainingTemplate.substring(0, placeholderIndex)
+                    val suffix = remainingTemplate.substring(placeholderIndex + 1)
+                    if (prefix.isNotEmpty()) {
+                        withStyle(SpanStyle(color = colors.secondaryText)) { append(prefix) }
+                    }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
+                        append(formattedValue)
+                    }
+                    if (suffix.isNotEmpty()) {
+                        withStyle(SpanStyle(color = colors.secondaryText)) { append(suffix) }
+                    }
+                } else {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colors.onChrome)) {
+                        append(formattedValue)
+                    }
                 }
             },
             style = MaterialTheme.typography.labelLarge,
