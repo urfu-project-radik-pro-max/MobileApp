@@ -190,7 +190,7 @@ class ReaderViewModelConcurrencyTest {
 
         viewModel.toggleBookmarkAt(0)
         awaitCondition { fixture.repository.bookById(fixture.bookId)?.bookmarks?.size == 1 }
-        assertNotNull(viewModel.bookmarkNear(0))
+        assertEquals(0, fixture.repository.bookById(fixture.bookId)?.bookmarks?.firstOrNull()?.flatIndex)
     }
 
     private data class LoadedFixture(

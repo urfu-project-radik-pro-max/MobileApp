@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -61,7 +60,6 @@ import com.example.mobilereader.MainActivity
 import com.example.mobilereader.R
 import com.example.mobilereader.VolumeKeyPhase
 import com.example.mobilereader.data.AppSettings
-import com.example.mobilereader.data.AppTheme
 import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.TranslationSettings
 import com.example.mobilereader.data.model.Book
@@ -75,7 +73,6 @@ import com.example.mobilereader.ui.reader.selection.SelectionHandles
 import com.example.mobilereader.ui.reader.selection.SelectionText
 import com.example.mobilereader.ui.reader.selection.bookSelectionGestures
 import com.example.mobilereader.ui.displayTitle
-import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.appColorSchemeFor
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -87,6 +84,7 @@ fun ReaderScreen(
     bookId: String,
     onBack: () -> Unit,
     onMissing: () -> Unit,
+    onDeleteBook: () -> Unit = {},
     onOpenProfileSettings: () -> Unit = {},
     systemBarsActive: Boolean = true,
 ) {
@@ -145,66 +143,9 @@ fun ReaderScreen(
             onShowChrome = { chromeVisible = true },
             onHideChrome = { chromeVisible = false },
             onBack = onBack,
+            onDeleteBook = onDeleteBook,
             onOpenProfileSettings = onOpenProfileSettings,
         )
-    }
-}
-
-@Preview(name = "Reader · light", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun ReaderLightPreview() = ReaderPagePreview(AppTheme.WHITE)
-
-@Preview(name = "Reader · Dark", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun ReaderDarkPreview() = ReaderPagePreview(AppTheme.OLED)
-
-@Composable
-private fun ReaderPagePreview(theme: AppTheme) {
-    MobileReaderTheme(theme) {
-        val colors = readerColors(theme)
-        val settings = ReaderSettings()
-        val appSettings = AppSettings()
-        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background)) {
-            val contentWidth = maxWidth - 40.dp
-            Column {
-                ReaderTopBar(
-                    visible = true,
-                    title = "The Hound of the Baskervilles",
-                    author = "Arthur Conan Doyle",
-                    colors = colors,
-                    searchVisible = false,
-                    searchQuery = "",
-                    onQueryChange = {},
-                    onSearch = {},
-                    menuExpanded = false,
-                    onMenuExpandedChange = {},
-                    onSectionSelected = {},
-                    onBack = {},
-                    onCloseSearch = {},
-                )
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 32.dp)) {
-                    val elements = listOf(
-                        ContentElement.Heading("Chapter One", level = 1),
-                        ContentElement.Paragraph(AnnotatedString("The road wound across the dark moor. Beyond the hills, a single window glowed in the gathering mist.")),
-                        ContentElement.Paragraph(AnnotatedString("She stopped at the gate and listened. The wind moved through the grass, carrying a voice she could not quite understand.")),
-                        ContentElement.Paragraph(AnnotatedString("Every unfamiliar word seemed to belong to the place itself, as though the landscape had invented its own language.")),
-                    )
-                    elements.forEach { element ->
-                        RenderPart(
-                            element = element,
-                            textOverride = null,
-                            isParagraphStart = true,
-                            imageHeightPx = null,
-                            settings = settings,
-                            appSettings = appSettings,
-                            fontSize = settings.fontSizeSp,
-                            colors = colors,
-                            contentWidth = contentWidth,
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -219,6 +160,7 @@ private fun ReaderContent(
     onShowChrome: () -> Unit,
     onHideChrome: () -> Unit,
     onBack: () -> Unit,
+    onDeleteBook: () -> Unit = {},
     onOpenProfileSettings: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
@@ -241,6 +183,9 @@ private fun ReaderContent(
         mutableStateOf(false)
     }
     var tutorialExampleVisible by rememberSaveable(ready.book.id) {
+        mutableStateOf(false)
+    }
+    var bookFinishedDialogVisible by rememberSaveable(ready.book.id) {
         mutableStateOf(false)
     }
     var selectedSettingsCategoryIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -296,6 +241,7 @@ private fun ReaderContent(
         viewModel = viewModel,
         searchVisible = searchVisible,
         linkedDocumentId = linkedDocumentId,
+        blocked = bookFinishedDialogVisible,
     )
 
     val selection = remember { SelectionController() }
@@ -538,6 +484,11 @@ private fun ReaderContent(
                 if (tutorialStep == null) {
                     onToggleChrome()
                     searchHighlight = null
+                }
+            },
+            onBookFinished = {
+                if (tutorialStep == null) {
+                    bookFinishedDialogVisible = true
                 }
             },
             searchHighlight = searchHighlight,
@@ -818,6 +769,17 @@ private fun ReaderContent(
         },
         tutorialExampleVisible = tutorialExampleVisible,
         onDismissTutorialExample = { tutorialExampleVisible = false },
+        bookFinishedDialogVisible = bookFinishedDialogVisible,
+        bookTitle = (liveBook ?: ready.book).displayTitle(),
+        onContinueReading = { bookFinishedDialogVisible = false },
+        onDeleteBook = {
+            bookFinishedDialogVisible = false
+            onDeleteBook()
+        },
+        onLeaveBook = {
+            bookFinishedDialogVisible = false
+            onBack()
+        },
     )
 }
 
@@ -936,10 +898,12 @@ private fun VolumeKeyPagingEffect(
     viewModel: ReaderViewModel,
     searchVisible: Boolean,
     linkedDocumentId: String?,
+    blocked: Boolean = false,
 ) {
     val mainActivity = LocalActivity.current as? MainActivity
     val currentSearchVisible by rememberUpdatedState(searchVisible)
     val currentLinkedDocumentId by rememberUpdatedState(linkedDocumentId)
+    val currentBlocked by rememberUpdatedState(blocked)
     DisposableEffect(mainActivity, turnController) {
         val handler: (Boolean, VolumeKeyPhase) -> Boolean = handler@{ forward, phase ->
             when (phase) {
@@ -947,6 +911,7 @@ private fun VolumeKeyPagingEffect(
                     if (!viewModel.appSettings.value.volumeKeyPaging) return@handler false
                     if (currentSearchVisible) return@handler false
                     if (currentLinkedDocumentId != null) return@handler false
+                    if (currentBlocked) return@handler false
                     turnController.press(forward)
                 }
 
@@ -1006,6 +971,7 @@ private fun ReaderSelectionSurface(
     seekPosition: ReaderReturnLocation.Main?,
     onSeekPositionConsumed: () -> Unit,
     onToggleChrome: () -> Unit,
+    onBookFinished: () -> Unit,
     searchHighlight: String?,
     brightnessHandlers: BrightnessHandlers,
     turnController: VolumeTurnController,
@@ -1038,6 +1004,7 @@ private fun ReaderSelectionSurface(
             seekPosition = seekPosition,
             onSeekPositionConsumed = onSeekPositionConsumed,
             onToggleChrome = onToggleChrome,
+            onBookFinished = onBookFinished,
             searchHighlight = searchHighlight,
             brightnessHandlers = brightnessHandlers,
             turnController = turnController,
@@ -1315,6 +1282,11 @@ private fun ReaderModalOverlays(
     onDismissTranslation: () -> Unit,
     tutorialExampleVisible: Boolean,
     onDismissTutorialExample: () -> Unit,
+    bookFinishedDialogVisible: Boolean,
+    bookTitle: String,
+    onContinueReading: () -> Unit,
+    onDeleteBook: () -> Unit,
+    onLeaveBook: () -> Unit,
 ) {
     if (!paginationReady) {
         Box(
@@ -1395,6 +1367,15 @@ private fun ReaderModalOverlays(
             onRetry = {},
             onDismiss = onDismissTutorialExample,
             exampleBadge = stringResource(R.string.reader_tutorial_example_badge),
+        )
+    }
+
+    if (bookFinishedDialogVisible) {
+        BookFinishedDialog(
+            bookTitle = bookTitle,
+            onContinueReading = onContinueReading,
+            onDeleteBook = onDeleteBook,
+            onLeaveBook = onLeaveBook,
         )
     }
 }

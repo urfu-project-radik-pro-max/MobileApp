@@ -236,6 +236,10 @@ class MainActivity : AppCompatActivity() {
                                     openingProblemResId = R.string.library_book_missing
                                     returnToLibrary()
                                 },
+                                onDeleteBook = {
+                                    returnToLibrary()
+                                    deleteBook(route.bookId)
+                                },
                                 onOpenProfileSettings = {
                                     profileFlow = openProfileSettings(ProfileEntryOrigin.READER)
                                 },

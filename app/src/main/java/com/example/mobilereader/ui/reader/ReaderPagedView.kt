@@ -58,8 +58,12 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -76,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -133,6 +138,7 @@ internal fun PagedReader(
     seekPosition: ReaderReturnLocation.Main?,
     onSeekPositionConsumed: () -> Unit,
     onToggleChrome: () -> Unit,
+    onBookFinished: () -> Unit,
     brightnessHandlers: BrightnessHandlers,
     turnController: VolumeTurnController,
     footnotes: FootnoteHandler?,
@@ -141,7 +147,7 @@ internal fun PagedReader(
     selection: SelectionController,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
-    val liveBook by viewModel.book.collectAsStateWithLifecycle()
+    val currentOnBookFinished = rememberUpdatedState(onBookFinished)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -239,9 +245,8 @@ internal fun PagedReader(
                 }.coerceAtLeast(0)
             }
 
-            val extraPages = if (current.partial) 0 else 1
             val pagerState = rememberPagerState(initialPage = initialPage) {
-                realPageCount + extraPages
+                realPageCount
             }
             val pageTurnAnimationEnabled = rememberUpdatedState(settings.pageTurnAnimationEnabled)
 
@@ -251,6 +256,26 @@ internal fun PagedReader(
                 } else {
                     pagerState.scrollToPage(targetPage)
                 }
+            }
+
+            fun finishBook() {
+                viewModel.markFinished()
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                currentOnBookFinished.value()
+            }
+
+            suspend fun stepPage(delta: Int) {
+                if (ReaderNavigationPolicy.isPastLastBookPage(
+                        currentPage = pagerState.currentPage,
+                        delta = delta,
+                        pageCount = realPageCount,
+                        partialPagination = current.partial,
+                    )
+                ) {
+                    finishBook()
+                    return
+                }
+                turnPage((pagerState.currentPage + delta).coerceIn(0, (realPageCount - 1).coerceAtLeast(0)))
             }
 
             LaunchedEffect(settings.pageTurnAnimationEnabled, pagerState) {
@@ -300,12 +325,6 @@ internal fun PagedReader(
             LaunchedEffect(pagerState) {
                 var firstSettle = true
                 snapshotFlow { pagerState.settledPage }.collect { settled ->
-                    if (settled >= realPageCount) {
-                        pagePosition.value = (realPageCount - 1) to realPageCount
-                        viewModel.markFinished()
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        return@collect
-                    }
                     if (current.partial) {
                         val flat = pages[settled].firstItemIndex
                         displayedIndex.intValue = flat
@@ -328,6 +347,9 @@ internal fun PagedReader(
                     )
                     firstSettle = false
                     if (!preserveAnchor) viewModel.saveProgress(flatIndex, pages[settled].firstCharOffset)
+                    if (ReaderNavigationPolicy.isLastBookPage(settled, realPageCount, current.partial)) {
+                        viewModel.markFinished()
+                    }
                 }
             }
 
@@ -397,11 +419,7 @@ internal fun PagedReader(
             }
             LaunchedEffect(pagerState, turnController) {
                 turnController.collectTurns { forward ->
-                    val delta = if (forward) 1 else -1
-                    turnPage(
-                        (pagerState.currentPage + delta)
-                            .coerceIn(0, realPageCount + extraPages - 1),
-                    )
+                    stepPage(if (forward) 1 else -1)
                 }
             }
 
@@ -429,6 +447,62 @@ internal fun PagedReader(
                 }
             }
 
+            val endSwipeDragThresholdPx = with(density) { 48.dp.toPx() }
+            val endSwipeFlingThresholdPx = with(density) { 24.dp.toPx() }
+            val forwardSwipeSign = ReaderProgression.forwardSwipeSign(ready.pageProgression)
+            val endOfBookSwipeConnection = remember(
+                pagerState,
+                realPageCount,
+                current.partial,
+                forwardSwipeSign,
+                endSwipeDragThresholdPx,
+                endSwipeFlingThresholdPx,
+            ) {
+                var overscrollPx = 0f
+                var triggeredInGesture = false
+
+                fun isSettledOnLastPage(): Boolean =
+                    ReaderNavigationPolicy.isLastBookPage(
+                        pageIndex = pagerState.settledPage,
+                        pageCount = realPageCount,
+                        partialPagination = current.partial,
+                    ) && pagerState.currentPage == realPageCount - 1
+
+                object : NestedScrollConnection {
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        if (source != NestedScrollSource.UserInput || !isSettledOnLastPage()) {
+                            overscrollPx = 0f
+                            return Offset.Zero
+                        }
+                        val forwardDelta = available.x * forwardSwipeSign
+                        if (forwardDelta > 0f) {
+                            overscrollPx += forwardDelta
+                            if (!triggeredInGesture && overscrollPx >= endSwipeDragThresholdPx) {
+                                triggeredInGesture = true
+                                overscrollPx = 0f
+                                finishBook()
+                            }
+                        } else if (available.x != 0f) {
+                            overscrollPx = 0f
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (!triggeredInGesture && isSettledOnLastPage() && overscrollPx >= endSwipeFlingThresholdPx) {
+                            finishBook()
+                        }
+                        overscrollPx = 0f
+                        triggeredInGesture = false
+                        return Velocity.Zero
+                    }
+                }
+            }
+
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
@@ -443,6 +517,7 @@ internal fun PagedReader(
                 ),
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(endOfBookSwipeConnection)
                     .readerGestures(
                         onTapLeft = {
                             scope.launch {
@@ -450,10 +525,7 @@ internal fun PagedReader(
                                     leftEdge = true,
                                     progression = ready.pageProgression,
                                 )
-                                turnPage(
-                                    (pagerState.currentPage + delta)
-                                        .coerceIn(0, realPageCount + extraPages - 1),
-                                )
+                                stepPage(delta)
                             }
                         },
                         onTapRight = {
@@ -462,10 +534,7 @@ internal fun PagedReader(
                                     leftEdge = false,
                                     progression = ready.pageProgression,
                                 )
-                                turnPage(
-                                    (pagerState.currentPage + delta)
-                                        .coerceIn(0, realPageCount + extraPages - 1),
-                                )
+                                stepPage(delta)
                             }
                         },
                         onTapCenter = onToggleChrome,
@@ -474,31 +543,21 @@ internal fun PagedReader(
                         brightnessHandlers = brightnessHandlers,
                     ),
             ) { pageIndex ->
-                if (pageIndex < realPageCount) {
-                    PageView(
-                        page = pages[pageIndex],
-                        settings = renderSettings,
-                        appSettings = appSettings,
-                        colors = colors,
-                        topPadding = topPadding,
-                        bottomPadding = bottomPadding,
-                        contentWidth = ReaderMetrics.contentWidth(maxWidth, renderSettings.pageMargins),
-                        bookFonts = ready.bookFonts,
-                        language = ready.language,
-                        bookId = ready.book.id,
-                        footnotes = footnotes,
-                        searchHighlight = searchHighlight,
-                        highlights = highlights,
-                    )
-                } else {
-                    CompletionPage(
-                        book = liveBook,
-                        colors = colors,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = topPadding),
-                    )
-                }
+                PageView(
+                    page = pages[pageIndex],
+                    settings = renderSettings,
+                    appSettings = appSettings,
+                    colors = colors,
+                    topPadding = topPadding,
+                    bottomPadding = bottomPadding,
+                    contentWidth = ReaderMetrics.contentWidth(maxWidth, renderSettings.pageMargins),
+                    bookFonts = ready.bookFonts,
+                    language = ready.language,
+                    bookId = ready.book.id,
+                    footnotes = footnotes,
+                    searchHighlight = searchHighlight,
+                    highlights = highlights,
+                )
             }
 
             val shownPage = pagerState.currentPage

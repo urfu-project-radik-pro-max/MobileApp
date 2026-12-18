@@ -136,4 +136,49 @@ class ReaderNavigationPolicyTest {
         val chapterStarts = ReaderNavigationPolicy.chapterStartPages(pages, listOf(0, 4, 8))
         assertEquals(listOf(0, 1, 4), chapterStarts)
     }
+
+    @Test
+    fun `last book page requires complete pagination and final index`() {
+        assertTrue(ReaderNavigationPolicy.isLastBookPage(pageIndex = 4, pageCount = 5, partialPagination = false))
+        assertTrue(ReaderNavigationPolicy.isLastBookPage(pageIndex = 0, pageCount = 1, partialPagination = false))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 3, pageCount = 5, partialPagination = false))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 4, pageCount = 5, partialPagination = true))
+        assertFalse(ReaderNavigationPolicy.isLastBookPage(pageIndex = 0, pageCount = 0, partialPagination = false))
+    }
+
+    @Test
+    fun `past last book page triggers only when stepping forward past complete end`() {
+        assertTrue(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = -1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 3,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = false,
+            ),
+        )
+        assertFalse(
+            ReaderNavigationPolicy.isPastLastBookPage(
+                currentPage = 4,
+                delta = 1,
+                pageCount = 5,
+                partialPagination = true,
+            ),
+        )
+    }
 }

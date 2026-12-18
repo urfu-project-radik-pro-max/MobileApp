@@ -108,13 +108,11 @@
     <string name="reader_show_page_count">Счётчик страниц</string>
     <string name="reader_show_chapter_pages">Страницы по&#160;главам</string>
     <string name="reader_chapter_last_page">Последняя страница главы</string>
-    <string name="completion_title">Книга прочитана! 🎉</string>
-    <string name="completion_started">Начало чтения: %1$s</string>
-    <string name="completion_one_day">Прочитана за&#160;один день</string>
-    <string name="completion_time">Время чтения: %1$s</string>
-    <string name="duration_h_m">%1$d&#160;ч %2$d&#160;мин</string>
-    <string name="duration_m">%1$d&#160;мин</string>
-    <string name="duration_less_min">меньше минуты</string>
+    <string name="book_finished_title">Книга прочитана</string>
+    <string name="book_finished_message">Вы дочитали «%1$s». Что сделать с&#160;книгой?</string>
+    <string name="book_finished_continue">Продолжить чтение</string>
+    <string name="book_finished_delete">Удалить книгу</string>
+    <string name="book_finished_leave">Оставить книгу</string>
     <string name="settings_close">Закрыть</string>
     <string name="reader_settings_tab_appearance">Оформление</string>
     <string name="reader_settings_tab_pages">Страницы</string>
@@ -210,12 +208,6 @@
         <item quantity="few">%1$d&#160;страницы</item>
         <item quantity="many">%1$d&#160;страниц</item>
         <item quantity="other">%1$d&#160;страницы</item>
-    </plurals>
-    <plurals name="completion_days">
-        <item quantity="one">Вы читали %1$d&#160;день</item>
-        <item quantity="few">Вы читали %1$d&#160;дня</item>
-        <item quantity="many">Вы читали %1$d&#160;дней</item>
-        <item quantity="other">Вы читали %1$d&#160;дня</item>
     </plurals>
     <plurals name="reader_search_matches">
         <item quantity="one">%1$d&#160;совпадение</item>

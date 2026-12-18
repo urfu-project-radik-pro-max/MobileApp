@@ -698,13 +698,6 @@ class ReaderViewModel internal constructor(
 
     val bookmarkWindow = 4
 
-    fun bookmarkNear(flatIndex: Int): Bookmark? =
-        (state.value as? ReaderState.Ready)?.let { ready ->
-            book.value?.bookmarks?.firstOrNull { bookmark ->
-                ready.bookmarkAnchor(bookmark)?.itemIndex in flatIndex..(flatIndex + bookmarkWindow)
-            }
-        }
-
 
     fun toggleBookmarkAt(flatIndex: Int) {
         val ready = _state.value as? ReaderState.Ready ?: return

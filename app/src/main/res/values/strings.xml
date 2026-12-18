@@ -114,13 +114,11 @@
     <string name="reader_show_page_count">Show page count</string>
     <string name="reader_show_chapter_pages">Count pages within chapter</string>
     <string name="reader_chapter_last_page">Last page of the chapter</string>
-    <string name="completion_title">Book finished! 🎉</string>
-    <string name="completion_started">Started on %1$s</string>
-    <string name="completion_one_day">Finished in one day</string>
-    <string name="completion_time">Total reading time: %1$s</string>
-    <string name="duration_h_m">%1$d h %2$d min</string>
-    <string name="duration_m">%1$d min</string>
-    <string name="duration_less_min">less than a minute</string>
+    <string name="book_finished_title">Book finished</string>
+    <string name="book_finished_message">You finished reading "%1$s". What would you like to do?</string>
+    <string name="book_finished_continue">Continue Reading</string>
+    <string name="book_finished_delete">Delete Book</string>
+    <string name="book_finished_leave">Leave Book</string>
     <string name="settings_close">Close</string>
     <string name="contextual_translation_title">Contextual translation</string>
     <string name="contextual_translation_context_title">Context pages</string>
@@ -207,10 +205,6 @@
     <plurals name="contextual_translation_page_count">
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
-    </plurals>
-    <plurals name="completion_days">
-        <item quantity="one">Finished in %1$d day</item>
-        <item quantity="other">Finished in %1$d days</item>
     </plurals>
     <plurals name="reader_search_matches">
         <item quantity="one">%1$d match</item>

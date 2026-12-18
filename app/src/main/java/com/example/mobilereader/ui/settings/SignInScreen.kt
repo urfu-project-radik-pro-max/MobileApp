@@ -54,12 +54,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mobilereader.R
-import com.example.mobilereader.data.AppTheme
-import com.example.mobilereader.ui.theme.MobileReaderTheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -249,21 +246,5 @@ internal fun SignInScreen() {
                 }
             }
         }
-    }
-}
-
-@Preview(name = "Sign in · Light", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun SignInLightPreview() {
-    MobileReaderTheme(AppTheme.WHITE) {
-        SignInScreen()
-    }
-}
-
-@Preview(name = "Sign in · OLED", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun SignInOledPreview() {
-    MobileReaderTheme(AppTheme.OLED) {
-        SignInScreen()
     }
 }

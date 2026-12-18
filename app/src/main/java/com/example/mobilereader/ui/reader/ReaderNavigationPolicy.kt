@@ -90,5 +90,18 @@ internal object ReaderNavigationPolicy {
         return firstIndex + (safeFraction * span).roundToInt()
     }
 
+    fun isLastBookPage(
+        pageIndex: Int,
+        pageCount: Int,
+        partialPagination: Boolean,
+    ): Boolean = !partialPagination && pageCount > 0 && pageIndex == pageCount - 1
+
+    fun isPastLastBookPage(
+        currentPage: Int,
+        delta: Int,
+        pageCount: Int,
+        partialPagination: Boolean,
+    ): Boolean = !partialPagination && pageCount > 0 && delta > 0 && currentPage + delta >= pageCount
+
     private const val FRACTION_NO_OP_EPSILON = 0.0005f
 }

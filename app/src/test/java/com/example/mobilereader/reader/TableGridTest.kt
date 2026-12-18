@@ -9,7 +9,7 @@ import com.example.mobilereader.ui.reader.TableGrid
 import com.example.mobilereader.ui.reader.TableLayout
 import com.example.mobilereader.ui.reader.computeTablePlacements
 import com.example.mobilereader.ui.reader.computeTableSliceHeight
-import com.example.mobilereader.ui.reader.tableCellInlineContent
+import com.example.mobilereader.ui.reader.inlineImageContent
 import com.example.mobilereader.ui.reader.tableCellMinIntrinsicWidthPx
 import com.example.mobilereader.ui.reader.tableCellPlaceholders
 import org.junit.Assert.assertArrayEquals
@@ -149,11 +149,11 @@ class TableGridTest {
         val text = builder.build()
 
         val placeholders = tableCellPlaceholders(text, availableWidthPx = 300, fontSizePx = 20f)
-        val content = tableCellInlineContent(
+        val content = inlineImageContent(
             text = text,
             availableWidthPx = 300,
             fontSizePx = 20f,
-            invertImages = false,
+            invert = false,
         )
 
         assertEquals(1, placeholders.size)

@@ -502,14 +502,6 @@ internal fun tableCellPlaceholders(
     fontSizePx: Float,
 ) = inlineImagePlaceholders(text, availableWidthPx, fontSizePx)
 
-
-internal fun tableCellInlineContent(
-    text: AnnotatedString,
-    availableWidthPx: Int,
-    fontSizePx: Float,
-    invertImages: Boolean,
-) = inlineImageContent(text, availableWidthPx, fontSizePx, invertImages)
-
 @Composable
 internal fun rememberTableCellInlineContent(
     text: AnnotatedString,

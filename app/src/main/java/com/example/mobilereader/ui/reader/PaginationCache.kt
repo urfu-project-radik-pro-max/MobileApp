@@ -58,8 +58,6 @@ object PaginationCache {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun fileFor(dir: File, bookId: String): File = File(dir, "$bookId.json")
-
 
     internal fun contentSignature(items: List<ReaderItem>): String {
         val hash = ContentHasher()
@@ -126,7 +124,7 @@ object PaginationCache {
     ): List<BookPage>? =
         runCatching {
             if (!file.isFile) return null
-            val (headerLine, pagesLine) = file.bufferedReader(Charsets.UTF_8).use { reader ->
+            val pagesLine = file.bufferedReader(Charsets.UTF_8).use { reader ->
                 val first = reader.readLine() ?: return null
                 val header = json.decodeFromString<CachedHeader>(first)
                 if (header.version != FORMAT_VERSION ||
@@ -139,11 +137,8 @@ object PaginationCache {
                 if (header.contentSignature != sig) {
                     return null
                 }
-                val second = reader.readLine() ?: return null
-                header to second
+                reader.readLine() ?: return null
             }
-            @Suppress("UNUSED_VARIABLE")
-            val unusedHeader = headerLine
             val cachedPages = json.decodeFromString<List<CachedPage>>(pagesLine)
             if (cachedPages.isEmpty()) return null
             cachedPages.map { page ->

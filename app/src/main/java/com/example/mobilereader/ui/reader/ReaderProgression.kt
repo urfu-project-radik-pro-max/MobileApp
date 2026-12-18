@@ -43,5 +43,8 @@ internal object ReaderProgression {
         uiLayoutIsRtl: Boolean = false,
     ): Boolean = (progression == PageProgression.RTL) xor uiLayoutIsRtl
 
+    fun forwardSwipeSign(progression: PageProgression): Float =
+        if (progression == PageProgression.RTL) 1f else -1f
+
     internal fun isRtlLanguage(language: String?): Boolean = LanguageTag.isRtl(language)
 }

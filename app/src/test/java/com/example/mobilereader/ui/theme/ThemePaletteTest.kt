@@ -7,7 +7,6 @@ import com.example.mobilereader.data.AppTheme
 import com.example.mobilereader.ui.reader.readerColors
 import com.example.mobilereader.ui.reader.contentsRowBackground
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.graphics.luminance
@@ -31,7 +30,6 @@ class ThemePaletteTest {
         assertEquals(Color(0xFFA47B69), FixedWhiteColors.tertiary)
         assertEquals(Color(0xFFFAF7F0), FixedWhiteColors.background)
         assertEquals(Color(0xFF292923), FixedWhiteColors.text)
-        assertEquals(Color(0xFFE4EBDD), FixedWhiteColors.idiomHighlight)
         assertEquals(FixedWhiteColors.primary, scheme.primary)
         assertEquals(FixedWhiteColors.secondary, scheme.secondary)
         assertEquals(FixedWhiteColors.tertiary, scheme.tertiary)
@@ -39,7 +37,6 @@ class ThemePaletteTest {
         assertEquals(FixedWhiteColors.background, scheme.surface)
         assertEquals(FixedWhiteColors.text, scheme.onBackground)
         assertEquals(FixedWhiteColors.text, scheme.onSurface)
-        assertEquals(FixedWhiteColors.background to FixedWhiteColors.primary, AppTheme.WHITE.swatch)
     }
 
     @Test
@@ -123,18 +120,6 @@ class ThemePaletteTest {
     }
 
     @Test
-    fun `mobileReader specific surfaces follow the dynamic palette`() {
-        val colors = dynamicMobileReaderColors(systemBlueScheme, dark = false)
-
-        assertEquals(systemBlueScheme.primaryContainer, colors.headerTop)
-        assertEquals(systemBlueScheme.surfaceContainerLow, colors.headerBottom)
-        assertEquals(systemBlueScheme.surfaceContainerHigh, colors.chip)
-        assertEquals(systemBlueScheme.surfaceContainerHigh, colors.nav)
-        assertEquals(systemBlueScheme.primary.copy(alpha = 0.14f), colors.folder)
-        assertEquals(systemBlueScheme.onPrimaryContainer, colors.ink)
-    }
-
-    @Test
     fun `reader keeps its page but adopts the dynamic chrome and accent`() {
         val colors = readerColors(AppTheme.WHITE, chromeScheme = systemBlueScheme)
         val pageScheme = colorSchemeFor(AppTheme.WHITE)
@@ -143,22 +128,17 @@ class ThemePaletteTest {
         assertEquals(pageScheme.onSurface, colors.text)
         assertEquals(systemBlueScheme.surfaceContainerHigh, colors.chrome)
         assertEquals(systemBlueScheme.primary, colors.accent)
-        assertEquals(FixedWhiteColors.idiomHighlight, colors.idiomHighlight)
-        assertNotEquals(colors.idiomHighlight, colors.quoteHighlight)
-        assertNotEquals(colors.idiomHighlight, colors.selection)
     }
 
     @Test
     fun `fixed OLED palette uses the Figma roles`() {
         val scheme = colorSchemeFor(AppTheme.OLED)
-        val extras = mobileReaderColorsFor(AppTheme.OLED, scheme, dynamicColor = false)
 
         assertEquals(Color(0xFFA8CDB5), FixedOledColors.primary)
         assertEquals(Color(0xFFB3CBBC), FixedOledColors.secondary)
         assertEquals(Color(0xFFEBBCA8), FixedOledColors.tertiary)
         assertEquals(Color(0xFF000000), FixedOledColors.background)
         assertEquals(Color(0xFFE3E3DD), FixedOledColors.text)
-        assertEquals(Color(0xFFF0C65A), FixedOledColors.idiomHighlight)
 
         assertEquals(FixedOledColors.primary, scheme.primary)
         assertEquals(FixedOledColors.primary, scheme.surfaceTint)
@@ -172,10 +152,6 @@ class ThemePaletteTest {
         assertEquals(Color(0xFF1B211D), scheme.surfaceContainerHigh)
         assertEquals(Color(0xFF2A312D), scheme.surfaceContainerHighest)
         assertEquals(Color(0xFF34483E), scheme.secondaryContainer)
-        assertEquals(FixedOledColors.background to FixedOledColors.primary, AppTheme.OLED.swatch)
-        assertEquals(FixedOledColors.text, extras.ink)
-        assertEquals(FixedOledColors.background, extras.headerBottom)
-        assertEquals(FixedOledColors.primary.copy(alpha = 0.14f), extras.folder)
     }
 
     @Test
@@ -195,16 +171,13 @@ class ThemePaletteTest {
     }
 
     @Test
-    fun `reader OLED keeps its page and uses the Figma idiom highlight base`() {
+    fun `reader OLED keeps its page and adopts the dynamic chrome and accent`() {
         val colors = readerColors(AppTheme.OLED, chromeScheme = systemDarkBlueScheme)
 
         assertEquals(FixedOledColors.background, colors.background)
         assertEquals(FixedOledColors.text, colors.text)
         assertEquals(systemDarkBlueScheme.surfaceContainerHigh, colors.chrome)
         assertEquals(systemDarkBlueScheme.primary, colors.accent)
-        assertEquals(FixedOledColors.idiomHighlight.copy(alpha = 0.18f), colors.idiomHighlight)
-        assertNotEquals(colors.idiomHighlight, colors.quoteHighlight)
-        assertNotEquals(colors.idiomHighlight, colors.selection)
     }
 
 }

@@ -87,12 +87,14 @@ private fun fontFileState(file: File): String {
 
 private fun MessageDigest.updateFramed(value: String) {
     val bytes = value.toByteArray(Charsets.UTF_8)
-    update(byteArrayOf(
-        (bytes.size ushr 24).toByte(),
-        (bytes.size ushr 16).toByte(),
-        (bytes.size ushr 8).toByte(),
-        bytes.size.toByte(),
-    ))
+    update(
+        byteArrayOf(
+            (bytes.size ushr 24).toByte(),
+            (bytes.size ushr 16).toByte(),
+            (bytes.size ushr 8).toByte(),
+            bytes.size.toByte(),
+        )
+    )
     update(bytes)
 }
 

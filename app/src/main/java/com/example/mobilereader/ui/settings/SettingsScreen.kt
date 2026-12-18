@@ -58,7 +58,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mobilereader.R
@@ -70,7 +69,6 @@ import com.example.mobilereader.ui.AppLanguageDialog
 import com.example.mobilereader.ui.applyAppLanguage
 import com.example.mobilereader.ui.displayLabel
 import com.example.mobilereader.ui.rememberCurrentAppLanguage
-import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.isDark
 
 @Composable
@@ -546,51 +544,3 @@ private fun ExplanationLanguage.displayLabel(): String = when (this) {
 }
 
 private const val DEMO_USER_EMAIL = "user@mail.com"
-
-@Preview(name = "Settings · Light (Library)", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun SettingsLibraryLightPreview() {
-    MobileReaderTheme(AppTheme.WHITE) {
-        SettingsScreen(
-            theme = AppTheme.WHITE,
-            aiSettings = AiSettings(),
-            showAppLanguageRow = true,
-            onToggleTheme = {},
-            onExplanationLanguageChange = {},
-            onParagraphsSentToAiChange = {},
-            onSignOut = {},
-        )
-    }
-}
-
-@Preview(name = "Settings · OLED (Library)", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun SettingsLibraryOledPreview() {
-    MobileReaderTheme(AppTheme.OLED) {
-        SettingsScreen(
-            theme = AppTheme.OLED,
-            aiSettings = AiSettings(),
-            showAppLanguageRow = true,
-            onToggleTheme = {},
-            onExplanationLanguageChange = {},
-            onParagraphsSentToAiChange = {},
-            onSignOut = {},
-        )
-    }
-}
-
-@Preview(name = "Settings · Light (Reader)", showBackground = true, widthDp = 412, heightDp = 916)
-@Composable
-private fun SettingsReaderLightPreview() {
-    MobileReaderTheme(AppTheme.WHITE) {
-        SettingsScreen(
-            theme = AppTheme.WHITE,
-            aiSettings = AiSettings(),
-            showAppLanguageRow = false,
-            onToggleTheme = {},
-            onExplanationLanguageChange = {},
-            onParagraphsSentToAiChange = {},
-            onSignOut = {},
-        )
-    }
-}

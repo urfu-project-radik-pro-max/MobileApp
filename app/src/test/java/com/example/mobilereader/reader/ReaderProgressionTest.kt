@@ -60,4 +60,10 @@ class ReaderProgressionTest {
             ),
         )
     }
+
+    @Test
+    fun `forward swipe direction follows book progression`() {
+        assertEquals(-1f, ReaderProgression.forwardSwipeSign(PageProgression.LTR), 0f)
+        assertEquals(1f, ReaderProgression.forwardSwipeSign(PageProgression.RTL), 0f)
+    }
 }

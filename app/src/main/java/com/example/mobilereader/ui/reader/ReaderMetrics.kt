@@ -246,7 +246,6 @@ object ReaderMetrics {
     val tableCellPadding = 6.dp
 
 
-
     fun tableCellStyle(
         settings: ReaderSettings,
         fontSize: Float,

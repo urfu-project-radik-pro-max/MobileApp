@@ -343,9 +343,9 @@ internal fun AnnotatedString.withFootnoteLinks(
         emptyList()
     } else {
         (
-            getStringAnnotations(FOOTNOTE_TAG, 0, length) +
-                getStringAnnotations(LINK_TAG, 0, length)
-            ).filter { handler.handles(it.item) }
+                getStringAnnotations(FOOTNOTE_TAG, 0, length) +
+                        getStringAnnotations(LINK_TAG, 0, length)
+                ).filter { handler.handles(it.item) }
     }
     val externalRefs = getStringAnnotations(EXTERNAL_LINK_TAG, 0, length)
     if (internalRefs.isEmpty() && externalRefs.isEmpty()) return this

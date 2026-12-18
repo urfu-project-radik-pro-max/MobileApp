@@ -179,37 +179,6 @@ class SelectionController {
     }
 
 
-    fun caretAt(anchor: BookAnchor): Rect? {
-        val space = liveSpace() ?: return null
-        var best: TextFragment? = null
-        var bestScore = Int.MAX_VALUE
-        for (candidate in fragments) {
-            if (candidate.layout == null) continue
-            val coords = candidate.coords ?: continue
-            if (!coords.isAttached || !candidate.holds(anchor)) continue
-            val local = anchor.charOffset - candidate.charStart
-
-
-            val boundaryPenalty = if (local == candidate.length && local > 0) 1 else 0
-            val score = boundaryPenalty * 1_000_000 - candidate.epoch
-            if (score < bestScore) {
-                best = candidate
-                bestScore = score
-            }
-        }
-        val fragment = best ?: return null
-        val coords = fragment.coords ?: return null
-        val layout = fragment.layout ?: return null
-        val local = (anchor.charOffset - fragment.charStart).coerceIn(0, fragment.length)
-        val layoutOffset = fragment.bidi?.layoutStart(local) ?: local
-        val caret = layout.getCursorRect(layoutOffset)
-        return Rect(
-            space.localPositionOf(coords, caret.topLeft),
-            space.localPositionOf(coords, caret.bottomRight),
-        )
-    }
-
-
     fun wordAt(point: Offset, maxVerticalGap: Float = Float.MAX_VALUE): BookSelection? {
         val anchor = anchorAt(point, maxVerticalGap) ?: return null
         val text = textAt(anchor.itemIndex) ?: return null
