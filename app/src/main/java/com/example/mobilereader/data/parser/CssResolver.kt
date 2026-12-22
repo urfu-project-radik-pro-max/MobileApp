@@ -329,7 +329,7 @@ class CssResolver(
         }
         var result = 0
         for (index in layers.lastIndex downTo 0) {
-            result = compositeArgb(layers[index], result)
+            result = CssColor.compositeArgb(layers[index], result)
         }
         return result.takeIf { (it ushr 24) != 0 }
     }
@@ -523,8 +523,45 @@ class CssResolver(
     }
 
 
-    private fun matches(chain: List<Compound>, index: Int, element: Element): Boolean =
-        matches(chain, index, element, IdentityHashMap())
+    private fun matches(chain: List<Compound>, index: Int, element: Element): Boolean {
+        if (!selectorMatchContext.consume()) return false
+        if (!chain[index].simple.matches(element, selectorMatchContext)) return false
+        if (index == 0) return true
+        return when (chain[index].combinator) {
+            Combinator.CHILD -> {
+                val parent = element.parent()
+                parent != null && parent.normalName() != "#root" &&
+                    matches(chain, index - 1, parent)
+            }
+
+            Combinator.NEXT_SIBLING -> {
+                val sibling = element.previousElementSibling()
+                sibling != null && matches(chain, index - 1, sibling)
+            }
+
+            Combinator.DESCENDANT -> {
+                var memo: IdentityHashMap<Element, ByteArray>? = null
+                var ancestor = element.parent()
+                while (ancestor != null && ancestor.normalName() != "#root") {
+                    val table = memo ?: IdentityHashMap<Element, ByteArray>().also { memo = it }
+                    if (matches(chain, index - 1, ancestor, table)) return true
+                    ancestor = ancestor.parent()
+                }
+                false
+            }
+
+            Combinator.SUBSEQUENT_SIBLING -> {
+                var memo: IdentityHashMap<Element, ByteArray>? = null
+                var sibling = element.previousElementSibling()
+                while (sibling != null) {
+                    val table = memo ?: IdentityHashMap<Element, ByteArray>().also { memo = it }
+                    if (matches(chain, index - 1, sibling, table)) return true
+                    sibling = sibling.previousElementSibling()
+                }
+                false
+            }
+        }
+    }
 
     private fun matches(
         chain: List<Compound>,
@@ -670,12 +707,13 @@ class CssResolver(
         var heightEm: Float? = null
 
 
-        when (element.attr("dir").trim().lowercase()) {
-            "ltr", "rtl", "auto" -> direction = element.attr("dir").trim().lowercase()
+        val attrDir = element.attr("dir").trim().lowercase()
+        when (attrDir) {
+            "ltr", "rtl", "auto" -> direction = attrDir
         }
-        when (declarationValue(decl["direction"], customProps)?.trim()?.lowercase()) {
-            "ltr", "rtl" -> direction = declarationValue(decl["direction"], customProps)
-                ?.trim()?.lowercase()
+        val cssDir = declarationValue(decl["direction"], customProps)?.trim()?.lowercase()
+        when (cssDir) {
+            "ltr", "rtl" -> direction = cssDir
             "initial", "revert", "revert-layer" -> direction = "ltr"
             "inherit", "unset" -> direction = parent?.direction
         }
@@ -952,20 +990,6 @@ class CssResolver(
     }
 
 
-    private fun firstStrongRtl(text: String): Boolean? {
-        var offset = 0
-        while (offset < text.length) {
-            val codePoint = text.codePointAt(offset)
-            when (Character.getDirectionality(codePoint)) {
-                Character.DIRECTIONALITY_LEFT_TO_RIGHT -> return false
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT,
-                Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> return true
-            }
-            offset += Character.charCount(codePoint)
-        }
-        return null
-    }
-
     private fun resolveForeground(value: String, inherited: Int?): Int? =
         when (value.trim().lowercase()) {
             "inherit", "unset", "currentcolor" -> inherited
@@ -980,23 +1004,6 @@ class CssResolver(
             "initial", "unset", "revert", "revert-layer" -> null
             else -> CssColor.parse(value)
         }
-
-    private fun compositeArgb(foreground: Int, background: Int): Int {
-        val fa = (foreground ushr 24) and 0xFF
-        if (fa == 0) return background
-        if (fa == 0xFF) return foreground
-        val ba = (background ushr 24) and 0xFF
-        val outA = fa + (ba * (255 - fa) + 127) / 255
-        if (outA == 0) return 0
-        fun channel(shift: Int): Int {
-            val fc = (foreground ushr shift) and 0xFF
-            val bc = (background ushr shift) and 0xFF
-            val premul = fc * fa + (bc * ba * (255 - fa) + 127) / 255
-            return (premul + outA / 2) / outA
-        }
-        return (outA shl 24) or (channel(16) shl 16) or
-            (channel(8) shl 8) or channel(0)
-    }
 
 
     private fun substituteVars(value: String, props: Map<String, String>, depth: Int = 0): String? =
@@ -1073,15 +1080,13 @@ class CssResolver(
 
     private fun lengthEm(
         value: String,
-        percentBase: Float = 0f,
         emScale: Float = 1f,
     ): Float? {
         if (value == "0") return 0f
         if (CssCalc.isMath(value)) {
-            val percentUnit = if (percentBase > 0f) percentBase * 30f / 100f else null
             return CssCalc.eval(
                 value,
-                CssCalc.Ctx(emScale, 1f, 1f / 16f, percentUnit),
+                CssCalc.Ctx(emScale, 1f, 1f / 16f, null),
             )
                 ?.coerceAtLeast(0f)
         }
@@ -1101,7 +1106,6 @@ class CssResolver(
 
             "vw", "vmin" -> number * 0.30f
             "vh", "vmax" -> number * 0.50f
-            "%" -> if (percentBase > 0f) number / 100f * percentBase * 30f else null
             else -> null
         }
     }
@@ -1417,7 +1421,7 @@ class CssResolver(
                             }
 
                             '[' -> {
-                                val close = text.indexOf(']', i)
+                                val close = indexOfUnquoted(text, ']', i + 1)
                                 if (close < 0) return null
                                 attrs += parseAttrSelector(text.substring(i + 1, close))
                                     ?: return null
@@ -1622,7 +1626,7 @@ class CssResolver(
                 }
 
                 '[' -> {
-                    val close = text.indexOf(']', i)
+                    val close = indexOfUnquoted(text, ']', i + 1)
                     if (close < 0) return null
                     attrs += parseAttrSelector(text.substring(i + 1, close)) ?: return null
                     classLike++
@@ -1789,8 +1793,36 @@ class CssResolver(
         var value = text.substring(valueStart).trim()
 
         caseFlagRegex.find(value)?.let { value = it.groupValues[1].trim() }
-        value = value.trim('"', '\'')
+        value = unwrapQuotedAttrValue(value)
         return AttrSelector(name, op, value)
+    }
+
+    private fun unwrapQuotedAttrValue(raw: String): String {
+        val unquoted = if (raw.length >= 2 &&
+            ((raw.first() == '"' && raw.last() == '"') ||
+                (raw.first() == '\'' && raw.last() == '\''))
+        ) {
+            raw.substring(1, raw.length - 1)
+        } else {
+            raw
+        }
+        if ('\\' !in unquoted) return unquoted
+        val out = StringBuilder(unquoted.length)
+        var i = 0
+        while (i < unquoted.length) {
+            val ch = unquoted[i]
+            if (ch == '\\' && i + 1 < unquoted.length) {
+                val next = unquoted[i + 1]
+                if (next == '"' || next == '\'' || next == '\\' || next == ']') {
+                    out.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            out.append(ch)
+            i++
+        }
+        return out.toString()
     }
 
     private fun parseDeclarations(
@@ -2181,7 +2213,6 @@ class CssResolver(
         const val MAX_UNIVERSAL_RULES = 1_024
         const val MAX_RULES_PER_INDEX_BUCKET = 4_096
         const val MAX_SELECTOR_MATCH_OPERATIONS = 5_000_000
-        val commentRegex = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
         val whitespaceRegex = Regex("""\s+""")
 
 
@@ -2196,19 +2227,13 @@ class CssResolver(
         val CSS_WIDE_KEYWORDS = setOf(
             "inherit", "initial", "unset", "revert", "revert-layer",
         )
-        val BORDER_STYLE_KEYWORDS = setOf(
-            "none", "hidden", "solid", "dashed", "dotted", "double",
-        )
-        val INLINE_REPLACED_TAGS = setOf("img", "image", "svg")
-        val BLOCK_LEVEL_DISPLAY_VALUES = setOf(
-            "block", "flow-root", "flex", "grid", "list-item", "table",
-        )
         val fontUrlRegex = Regex("""(?i)url\(\s*['"]?([^'")]+?)['"]?\s*\)""")
         val caseFlagRegex = Regex("""^(['"].*['"])\s+[iIsS]$""")
         val nthRegex = Regex("""^([+-]?\d*)n([+-]\d+)?$""")
         private const val ASSUMED_MEDIA_VIEWPORT_WIDTH_PX = 400f
         private val mediaFeatureRegex = Regex("""\(([^()]+)\)""")
         private val mediaLengthRegex = Regex("""^(\d+(?:\.\d+)?|\.\d+)(px|em|rem|pt|in|cm|mm)$""")
+        private val mediaAndRegex = Regex("""\s+and\b""")
 
         private fun mediaLengthPx(raw: String): Float? {
             val match = mediaLengthRegex.matchEntire(raw.trim().lowercase()) ?: return null
@@ -2280,7 +2305,7 @@ class CssResolver(
                 negated = true
                 query = query.removePrefix("not ").trimStart()
             }
-            val type = query.split(Regex("""\s+and\b"""), limit = 2).first().trim()
+            val type = query.split(mediaAndRegex, limit = 2).first().trim()
                 .takeUnless { it.startsWith("(") }
                 ?.substringBefore(' ')
                 .orEmpty()

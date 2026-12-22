@@ -33,6 +33,11 @@ internal object ReaderNavigationPolicy {
         }.coerceAtLeast(0)
     }
 
+    fun chapterStartPages(pages: List<BookPage>, chapterStarts: List<Int>): List<Int> =
+        chapterStarts.map { start ->
+            pageIndexForLocation(pages, ReaderReturnLocation.Main(start, charOffset = 0)) ?: 0
+        }
+
 
     fun completePagePosition(
         reported: Pair<Int, Int>?,
@@ -84,6 +89,19 @@ internal object ReaderNavigationPolicy {
         val safeFraction = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
         return firstIndex + (safeFraction * span).roundToInt()
     }
+
+    fun isLastBookPage(
+        pageIndex: Int,
+        pageCount: Int,
+        partialPagination: Boolean,
+    ): Boolean = !partialPagination && pageCount > 0 && pageIndex == pageCount - 1
+
+    fun isPastLastBookPage(
+        currentPage: Int,
+        delta: Int,
+        pageCount: Int,
+        partialPagination: Boolean,
+    ): Boolean = !partialPagination && pageCount > 0 && delta > 0 && currentPage + delta >= pageCount
 
     private const val FRACTION_NO_OP_EPSILON = 0.0005f
 }

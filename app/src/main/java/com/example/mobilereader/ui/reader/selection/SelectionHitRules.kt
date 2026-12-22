@@ -3,6 +3,8 @@ package com.example.mobilereader.ui.reader.selection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.min
 
 
 enum class PillSide { ABOVE, BELOW }
@@ -86,9 +88,35 @@ object SelectionHitRules {
     fun sharesColumn(a: Rect, b: Rect): Boolean = a.left < b.right && b.left < a.right
 
 
-    fun handleCenter(caret: Rect, edge: SelectionEdge, radiusPx: Float): Offset = when (edge) {
-        SelectionEdge.START -> Offset(caret.left - radiusPx, caret.bottom + radiusPx)
-        SelectionEdge.END -> Offset(caret.right + radiusPx, caret.bottom + radiusPx)
+    fun handleHangsLeft(edge: SelectionEdge, isRtl: Boolean): Boolean =
+        if (isRtl) edge == SelectionEdge.END else edge == SelectionEdge.START
+
+    fun handleCenter(
+        caret: Rect,
+        edge: SelectionEdge,
+        radiusPx: Float,
+        isRtl: Boolean = false,
+    ): Offset {
+        val x = if (handleHangsLeft(edge, isRtl)) {
+            caret.left - radiusPx
+        } else {
+            caret.right + radiusPx
+        }
+        return Offset(x, caret.bottom + radiusPx)
+    }
+
+    internal fun advanceGrabOffsetX(
+        currentGrabOffsetX: Float,
+        desiredGrabOffsetX: Float,
+        deltaX: Float,
+    ): Float {
+        val diff = desiredGrabOffsetX - currentGrabOffsetX
+        if (diff == 0f || deltaX == 0f) return currentGrabOffsetX
+        if ((diff > 0f && deltaX > 0f) || (diff < 0f && deltaX < 0f)) {
+            val step = min(abs(diff), abs(deltaX) * 0.5f)
+            return if (diff > 0f) currentGrabOffsetX + step else currentGrabOffsetX - step
+        }
+        return currentGrabOffsetX
     }
 
 

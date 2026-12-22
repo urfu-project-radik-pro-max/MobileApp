@@ -214,4 +214,38 @@ class SelectionHitRulesTest {
         )
         assertNull(SelectionHitRules.grabbedHandle(null, null, Offset(0f, 0f), radiusPx = 40f))
     }
+
+    @Test
+    fun `rtl handles place start on the right and end on the left`() {
+        val caret = Rect(120f, 40f, 120f, 68f)
+        assertFalse(SelectionHitRules.handleHangsLeft(SelectionEdge.START, isRtl = true))
+        assertTrue(SelectionHitRules.handleHangsLeft(SelectionEdge.END, isRtl = true))
+        val start = SelectionHitRules.handleCenter(caret, SelectionEdge.START, radiusPx = 12f, isRtl = true)
+        val end = SelectionHitRules.handleCenter(caret, SelectionEdge.END, radiusPx = 12f, isRtl = true)
+        assertEquals(Offset(132f, 80f), start)
+        assertEquals(Offset(108f, 80f), end)
+    }
+
+    @Test
+    fun `grab offset converges monotonically without jumping backward when handles cross`() {
+        val radius = 10f
+        var grabOffsetX = -radius // originally hanging left (START)
+        var fingerX = 200f
+        var prevEffectiveX = fingerX - grabOffsetX
+
+        // Dragging right past fixed handle flips desired offset to +radius (END)
+        repeat(6) {
+            val deltaX = 8f
+            fingerX += deltaX
+            grabOffsetX = SelectionHitRules.advanceGrabOffsetX(grabOffsetX, desiredGrabOffsetX = radius, deltaX = deltaX)
+            val effectiveX = fingerX - grabOffsetX
+            assertTrue("effective anchor must not jump backward", effectiveX >= prevEffectiveX)
+            prevEffectiveX = effectiveX
+        }
+        assertEquals(radius, grabOffsetX, 0.001f)
+
+        // Moving backward does not oscillate grabOffsetX against the drag direction
+        val frozen = SelectionHitRules.advanceGrabOffsetX(grabOffsetX, desiredGrabOffsetX = -radius, deltaX = 5f)
+        assertEquals(radius, frozen, 0.001f)
+    }
 }

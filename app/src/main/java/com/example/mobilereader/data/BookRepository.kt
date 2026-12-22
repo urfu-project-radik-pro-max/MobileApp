@@ -11,11 +11,11 @@ import com.example.mobilereader.data.model.Quote
 import com.example.mobilereader.data.model.ReadingProgress
 import com.example.mobilereader.data.model.ReadingStatus
 import com.example.mobilereader.data.parser.EpubParser
+import com.example.mobilereader.data.parser.ReaderResourceLimits
+import com.example.mobilereader.data.parser.moveFileAtomically
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
@@ -53,6 +53,15 @@ class BookRepository internal constructor(
         { bytes, file -> writeCoverThumbnail(context, bytes, file) },
     )
 
+    private class CachedOpenContent(
+        val bookId: String,
+        val contentHash: String?,
+        val fileName: String,
+        val fileLength: Long,
+        val fileLastModified: Long,
+        val content: BookContent,
+    )
+
     private val storedBooksFile = File(filesDirectory, "books.json")
     private val pendingIndex = File(filesDirectory, "books.json.pending")
     private val storedBooksDirectory = File(filesDirectory, "books")
@@ -62,6 +71,7 @@ class BookRepository internal constructor(
     private val json = bookRepositoryJson
     private val writingLock = Mutex()
     private var storageReady = false
+    private var cachedOpenContent: CachedOpenContent? = null
     private val mutableBooks = MutableStateFlow<List<Book>>(emptyList())
     val books: StateFlow<List<Book>> = mutableBooks
 
@@ -71,7 +81,27 @@ class BookRepository internal constructor(
 
     suspend fun importEpub(selectedUri: Uri): Book = importEpub(selectedUri.toString())
 
-    internal suspend fun importEpub(sourceUri: String): Book = withStorage {
+    internal suspend fun importEpub(sourceUri: String): Book =
+        importEpubInternal(sourceUri) { bookId, temporaryBookFile, contentHash ->
+            storeNewEpub(bookId, sourceUri, temporaryBookFile, contentHash)
+        }
+
+    internal suspend fun importAndActivateEpub(
+        selectedUri: Uri,
+        settings: ReaderSettings,
+    ): Book = importAndActivateEpub(selectedUri.toString(), settings)
+
+    internal suspend fun importAndActivateEpub(
+        sourceUri: String,
+        settings: ReaderSettings,
+    ): Book = importEpubInternal(sourceUri) { bookId, temporaryBookFile, contentHash ->
+        storeAndActivateNewEpub(bookId, sourceUri, temporaryBookFile, contentHash, settings)
+    }
+
+    private suspend fun importEpubInternal(
+        sourceUri: String,
+        storeNew: suspend (bookId: String, temporaryBookFile: File, contentHash: String) -> Book,
+    ): Book = withStorage {
         sources.persistRead(sourceUri)
         storedBooksDirectory.mkdirs()
         val bookId = UUID.randomUUID().toString()
@@ -81,20 +111,24 @@ class BookRepository internal constructor(
             val existing = mutableBooks.value.firstOrNull {
                 it.format == BookFormat.EPUB && contentHash.equals(it.contentHash, ignoreCase = true)
             }
-            if (existing == null) {
-                storeNewEpub(bookId, sourceUri, temporaryBookFile, contentHash)
+            if (existing != null) {
+                updateDuplicateSource(existing, sourceUri)
             } else {
-                val updated = existing.copy(sourceUri = sourceUri)
-                if (updated != existing) {
-                    writeBooks(mutableBooks.value.map { if (it.id == updated.id) updated else it })
-                    releaseUnusedRead(existing.sourceUri)
-                }
-                updated
+                storeNew(bookId, temporaryBookFile, contentHash)
             }
         } finally {
             temporaryBookFile.delete()
             releaseUnusedRead(sourceUri)
         }
+    }
+
+    private fun updateDuplicateSource(existing: Book, sourceUri: String): Book {
+        val updated = existing.copy(sourceUri = sourceUri)
+        if (updated != existing) {
+            writeBooks(mutableBooks.value.map { if (it.id == updated.id) updated else it })
+            releaseUnusedRead(existing.sourceUri)
+        }
+        return updated
     }
 
     private suspend fun copyEpubAndHash(openStream: () -> InputStream?, target: File): String {
@@ -126,43 +160,30 @@ class BookRepository internal constructor(
         temporaryBookFile: File,
         contentHash: String,
     ): Book {
-        val metadata = EpubParser.parseMetadata(temporaryBookFile)
+        val context = currentCoroutineContext()
         val temporaryPictures = File(cacheDirectory, "import-check-$bookId")
-        try {
-            requireSelectableEpubText(EpubParser.parseContent(temporaryBookFile, temporaryPictures))
+        val parsed = try {
+            EpubParser.parsePackage(
+                file = temporaryBookFile,
+                imagesDir = temporaryPictures,
+                checkActive = { context.ensureActive() },
+            ).also { requireSelectableEpubText(it.content) }
         } finally {
             temporaryPictures.deleteRecursively()
         }
-        currentCoroutineContext().ensureActive()
+        val metadata = parsed.metadata
+        context.ensureActive()
         val coverFile = File(storedPicturesDirectory, "$bookId.thumb.jpg")
         try {
-            val coverFileName = metadata.coverBytes?.let { coverBytes ->
-                storedPicturesDirectory.mkdirs()
-                if (writeThumbnail(coverBytes, coverFile)) coverFile.name else {
-                    coverFile.delete()
-                    null
-                }
-            }
-            currentCoroutineContext().ensureActive()
-            val newBook = Book(
-                id = bookId,
-                title = metadata.title?.trim().orEmpty(),
-                author = metadata.author,
-                format = BookFormat.EPUB,
+            val coverFileName = writeCoverFile(metadata.coverBytes, coverFile)
+            context.ensureActive()
+            val newBook = buildImportedBook(
+                bookId = bookId,
                 sourceUri = sourceUri,
                 coverFileName = coverFileName,
-                addedAtMillis = System.currentTimeMillis(),
                 contentHash = contentHash,
                 sizeBytes = temporaryBookFile.length(),
-                genres = metadata.genres,
-                series = metadata.series,
-                seriesNumber = metadata.seriesNumber,
-                publisher = metadata.publisher,
-                year = metadata.year,
-                isbn = metadata.isbn,
-                translators = metadata.translators,
-                description = metadata.description,
-                language = metadata.language,
+                metadata = metadata,
             )
             writeBooks(mutableBooks.value + newBook)
             return newBook
@@ -171,6 +192,109 @@ class BookRepository internal constructor(
             throw problem
         }
     }
+
+    private suspend fun storeAndActivateNewEpub(
+        bookId: String,
+        sourceUri: String,
+        temporaryBookFile: File,
+        contentHash: String,
+        settings: ReaderSettings,
+    ): Book {
+        val context = currentCoroutineContext()
+        val extracted = File(storedPicturesDirectory, bookId)
+        val finalFile = File(storedBooksDirectory, "$bookId.epub")
+        val coverFile = File(storedPicturesDirectory, "$bookId.thumb.jpg")
+        var committed = false
+        try {
+            val parsed = EpubParser.parsePackage(
+                file = temporaryBookFile,
+                imagesDir = extracted,
+                checkActive = { context.ensureActive() },
+            )
+            requireSelectableEpubText(parsed.content)
+            val metadata = parsed.metadata
+            context.ensureActive()
+            val coverFileName = writeCoverFile(metadata.coverBytes, coverFile)
+            metadata.coverBytes?.let { bytes ->
+                extracted.mkdirs()
+                File(extracted, "reader-cover").writeBytes(bytes)
+            }
+            context.ensureActive()
+            val sizeBytes = temporaryBookFile.length()
+            moveFileAtomically(temporaryBookFile, finalFile)
+            val opened = bookOpened(
+                buildImportedBook(
+                    bookId = bookId,
+                    sourceUri = sourceUri,
+                    coverFileName = coverFileName,
+                    contentHash = contentHash,
+                    sizeBytes = sizeBytes,
+                    metadata = metadata,
+                ),
+                finalFile.name,
+                settings.copy(centerHeadings = false),
+            )
+            writeBooks(
+                mutableBooks.value.map {
+                    if (it.fileName != null) it.copy(fileName = null) else it
+                } + opened,
+            )
+            committed = true
+            cachedOpenContent = CachedOpenContent(
+                bookId = opened.id,
+                contentHash = opened.contentHash,
+                fileName = finalFile.name,
+                fileLength = finalFile.length(),
+                fileLastModified = finalFile.lastModified(),
+                content = parsed.content,
+            )
+            pruneUnusedAssets()
+            return opened
+        } finally {
+            if (!committed) {
+                coverFile.delete()
+                finalFile.delete()
+                extracted.deleteRecursively()
+            }
+        }
+    }
+
+    private suspend fun writeCoverFile(coverBytes: ByteArray?, coverFile: File): String? =
+        coverBytes?.let { bytes ->
+            storedPicturesDirectory.mkdirs()
+            if (writeThumbnail(bytes, coverFile)) coverFile.name else {
+                coverFile.delete()
+                null
+            }
+        }
+
+    private fun buildImportedBook(
+        bookId: String,
+        sourceUri: String,
+        coverFileName: String?,
+        contentHash: String,
+        sizeBytes: Long,
+        metadata: com.example.mobilereader.data.model.BookMetadata,
+    ): Book = Book(
+        id = bookId,
+        title = metadata.title?.trim().orEmpty(),
+        author = metadata.author,
+        format = BookFormat.EPUB,
+        sourceUri = sourceUri,
+        coverFileName = coverFileName,
+        addedAtMillis = System.currentTimeMillis(),
+        contentHash = contentHash,
+        sizeBytes = sizeBytes,
+        genres = metadata.genres,
+        series = metadata.series,
+        seriesNumber = metadata.seriesNumber,
+        publisher = metadata.publisher,
+        year = metadata.year,
+        isbn = metadata.isbn,
+        translators = metadata.translators,
+        description = metadata.description,
+        language = metadata.language,
+    )
 
     internal suspend fun refreshSources() = withStorage {
         val grants = sources.persistedReads()
@@ -192,8 +316,27 @@ class BookRepository internal constructor(
         val localFile = book.fileName?.let { File(storedBooksDirectory, it) }?.takeIf(File::isFile)
         if (localFile != null) {
             checkSourceRead(book, sourceUri) { openSource(sourceUri).close() }
-            val content = parseReadingContent(localFile, extracted)
-            currentCoroutineContext().ensureActive()
+            val coroutineContext = currentCoroutineContext()
+            val content = cachedOpenContent
+                ?.takeIf {
+                    it.bookId == bookId &&
+                        it.contentHash == book.contentHash &&
+                        it.fileName == localFile.name &&
+                        it.fileLength == localFile.length() &&
+                        it.fileLastModified == localFile.lastModified()
+                }
+                ?.content
+                ?: parseReadingContent(localFile, extracted) { coroutineContext.ensureActive() }.also {
+                    cachedOpenContent = CachedOpenContent(
+                        bookId = bookId,
+                        contentHash = book.contentHash,
+                        fileName = localFile.name,
+                        fileLength = localFile.length(),
+                        fileLastModified = localFile.lastModified(),
+                        content = it,
+                    )
+                }
+            coroutineContext.ensureActive()
             val opened = bookOpened(book, localFile.name, settings)
             writeBooks(mutableBooks.value.map { if (it.id == bookId) opened else it })
             return@withStorage OpenedBook(opened, content)
@@ -212,15 +355,16 @@ class BookRepository internal constructor(
         val finalFile = File(storedBooksDirectory, "${book.id}.epub")
         var committed = false
         try {
+            val coroutineContext = currentCoroutineContext()
             val contentHash = checkSourceRead(book, sourceUri) {
                 copyEpubAndHash({ openSource(sourceUri) }, temporary)
             }
             if (book.contentHash != null && !contentHash.equals(book.contentHash, ignoreCase = true)) {
                 throw IOException("The source EPUB has changed since import")
             }
-            val content = parseReadingContent(temporary, extracted)
-            currentCoroutineContext().ensureActive()
-            moveAtomically(temporary, finalFile)
+            val content = parseReadingContent(temporary, extracted) { coroutineContext.ensureActive() }
+            coroutineContext.ensureActive()
+            moveFileAtomically(temporary, finalFile)
             val opened = bookOpened(book.copy(contentHash = contentHash), finalFile.name, settings)
             writeBooks(mutableBooks.value.map {
                 when {
@@ -230,6 +374,14 @@ class BookRepository internal constructor(
                 }
             })
             committed = true
+            cachedOpenContent = CachedOpenContent(
+                bookId = opened.id,
+                contentHash = opened.contentHash,
+                fileName = finalFile.name,
+                fileLength = finalFile.length(),
+                fileLastModified = finalFile.lastModified(),
+                content = content,
+            )
             pruneUnusedAssets()
             return OpenedBook(opened, content)
         } finally {
@@ -241,17 +393,26 @@ class BookRepository internal constructor(
         }
     }
 
-    private fun parseReadingContent(file: File, extracted: File): BookContent =
-        EpubParser.parseContent(file, extracted).also { content ->
-            requireSelectableEpubText(content)
-            val cover = File(extracted, "reader-cover")
-            if (!cover.isFile) {
-                EpubParser.parseMetadata(file).coverBytes?.let { bytes ->
-                    extracted.mkdirs()
-                    cover.writeBytes(bytes)
-                }
+    private fun parseReadingContent(
+        file: File,
+        extracted: File,
+        checkActive: () -> Unit,
+    ): BookContent {
+        val cover = File(extracted, "reader-cover")
+        return if (!cover.isFile) {
+            val parsed = EpubParser.parsePackage(file, extracted, checkActive = checkActive)
+            requireSelectableEpubText(parsed.content)
+            parsed.metadata.coverBytes?.let { bytes ->
+                extracted.mkdirs()
+                cover.writeBytes(bytes)
+            }
+            parsed.content
+        } else {
+            EpubParser.parseContent(file, extracted, ReaderResourceLimits.DEFAULT, checkActive).also { content ->
+                requireSelectableEpubText(content)
             }
         }
+    }
 
     private fun bookOpened(book: Book, fileName: String, settings: ReaderSettings): Book {
         val now = System.currentTimeMillis()
@@ -308,9 +469,10 @@ class BookRepository internal constructor(
             if (!pending.isDirectory && !pending.mkdirs()) throw IOException("Cannot stage book deletion")
             try {
                 for ((original, staged) in assets) {
-                    if (original.exists()) moveAtomically(original, staged)
+                    if (original.exists()) moveFileAtomically(original, staged)
                 }
                 writeBooks(mutableBooks.value.filterNot { it.id == bookId })
+                if (cachedOpenContent?.bookId == bookId) cachedOpenContent = null
             } catch (problem: Exception) {
                 try {
                     restoreDeletedAssets(assets)
@@ -342,12 +504,26 @@ class BookRepository internal constructor(
 
     private fun restoreDeletedAssets(assets: List<Pair<File, File>>) {
         for ((original, staged) in assets) {
-            if (staged.exists()) moveAtomically(staged, original)
+            if (staged.exists()) moveFileAtomically(staged, original)
         }
     }
 
     suspend fun saveReaderSettings(bookId: String, readerSettings: ReaderSettings) =
-        changeBook(bookId) { it.copy(readerSettings = readerSettings) }
+        changeBook(bookId) { it.copy(readerSettings = readerSettings.copy(centerHeadings = false)) }
+
+    suspend fun updateReaderSettings(
+        bookId: String,
+        fallback: ReaderSettings,
+        transform: (ReaderSettings) -> ReaderSettings,
+    ): ReaderSettings {
+        var result = fallback.copy(centerHeadings = false)
+        changeBook(bookId) { oldBook ->
+            val current = (oldBook.readerSettings ?: fallback).copy(centerHeadings = false)
+            result = transform(current).copy(centerHeadings = false)
+            oldBook.copy(readerSettings = result)
+        }
+        return result
+    }
 
     suspend fun saveProgress(bookId: String, readingProgress: ReadingProgress) =
         changeBook(bookId) { it.copy(progress = readingProgress) }
@@ -362,8 +538,26 @@ class BookRepository internal constructor(
     suspend fun addReadingSeconds(bookId: String, elapsedSeconds: Long) =
         changeBook(bookId) { it.copy(readingSeconds = it.readingSeconds + elapsedSeconds) }
 
-    suspend fun toggleBookmark(bookId: String, bookmark: Bookmark) = changeBook(bookId) { oldBook ->
-        oldBook.copy(bookmarks = oldBook.bookmarks + bookmark.copy(bookId = bookId))
+    suspend fun toggleBookmark(bookId: String, bookmark: Bookmark) =
+        toggleBookmark(bookId, bookmark) { existing ->
+            existing.id == bookmark.id ||
+                (bookmark.textPosition != null && existing.textPosition == bookmark.textPosition) ||
+                (bookmark.textPosition == null && existing.textPosition == null &&
+                    existing.flatIndex == bookmark.flatIndex)
+        }
+
+    suspend fun toggleBookmark(
+        bookId: String,
+        bookmark: Bookmark,
+        matchesExisting: (Bookmark) -> Boolean,
+    ) = changeBook(bookId) { oldBook ->
+        val hasMatch = oldBook.bookmarks.any(matchesExisting)
+        val updated = if (hasMatch) {
+            oldBook.bookmarks.filterNot(matchesExisting)
+        } else {
+            oldBook.bookmarks + bookmark
+        }
+        oldBook.copy(bookmarks = updated)
     }
 
     suspend fun removeBookmark(bookId: String, bookmarkId: String) = changeBook(bookId) { oldBook ->
@@ -371,7 +565,7 @@ class BookRepository internal constructor(
     }
 
     suspend fun addQuote(bookId: String, quote: Quote) = changeBook(bookId) { oldBook ->
-        oldBook.copy(quotes = oldBook.quotes + quote.copy(bookId = bookId))
+        oldBook.copy(quotes = oldBook.quotes + quote)
     }
 
     suspend fun removeQuote(bookId: String, quoteId: String) = changeBook(bookId) { oldBook ->
@@ -397,15 +591,11 @@ class BookRepository internal constructor(
     private fun writeBooks(newBooks: List<Book>) {
         try {
             pendingIndex.writeText(json.encodeToString(newBooks))
-            moveAtomically(pendingIndex, storedBooksFile)
+            moveFileAtomically(pendingIndex, storedBooksFile)
             mutableBooks.value = newBooks
         } finally {
             if (pendingIndex.isFile) pendingIndex.delete()
         }
-    }
-
-    private fun moveAtomically(from: File, to: File) {
-        Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     private fun readStoredBooks(): List<Book>? = runCatching {

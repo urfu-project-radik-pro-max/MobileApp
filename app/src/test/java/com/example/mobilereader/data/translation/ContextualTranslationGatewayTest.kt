@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
@@ -17,6 +18,18 @@ class ContextualTranslationGatewayTest {
             .translate(request(), serverAddress = "")
 
         assertEquals(ContextualTranslationResult.Demonstration, result)
+    }
+
+    @Test
+    fun blankHostServerAddressIsRejected() {
+        val error = assertThrows(ContextualTranslationException::class.java) {
+            runBlocking {
+                ContextualTranslationGateway(allowUnencryptedConnection = true)
+                    .translate(request(), serverAddress = "https:///translate")
+            }
+        }
+
+        assertEquals(ContextualTranslationProblem.INVALID_SERVER_ADDRESS, error.problem)
     }
 
     @Test
@@ -44,6 +57,32 @@ class ContextualTranslationGatewayTest {
             assertEquals("whole paragraph", requestBody["surroundingParagraph"]?.jsonPrimitive?.content)
             assertEquals("previous page\n\nwhole paragraph", requestBody["context"]?.jsonPrimitive?.content)
             assertEquals("explain the nuance", requestBody["instruction"]?.jsonPrimitive?.content)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun oversizedResponseIsRejectedWithInvalidResponse() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/translate") { exchange ->
+            exchange.requestBody.use { it.readBytes() }
+            val huge = """{"translation":"${"a".repeat(300_000)}","explanation":"x"}"""
+            val responseBytes = huge.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, responseBytes.size.toLong())
+            exchange.responseBody.use { output -> output.write(responseBytes) }
+        }
+        server.start()
+
+        try {
+            val error = assertThrows(ContextualTranslationException::class.java) {
+                runBlocking {
+                    ContextualTranslationGateway(allowUnencryptedConnection = true)
+                        .translate(request(), "http://127.0.0.1:${server.address.port}/translate")
+                }
+            }
+            assertEquals(ContextualTranslationProblem.INVALID_RESPONSE, error.problem)
         } finally {
             server.stop(0)
         }

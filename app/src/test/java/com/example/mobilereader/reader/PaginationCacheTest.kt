@@ -53,7 +53,7 @@ class PaginationCacheTest {
     @Test
     fun `table rows survive a cache round trip`() {
         val table = ContentElement.Table(
-            rows = listOf(TableRow(cells = listOf(TableCell(AnnotatedString("Readable cell"))), isHeader = false)),
+            rows = listOf(TableRow(cells = listOf(TableCell(AnnotatedString("Readable cell"))))),
         )
         val layout = TableLayout(
             grid = TableGrid.build(table.rows),
@@ -159,7 +159,7 @@ class PaginationCacheTest {
 
     @Test
     fun `table with empty rows hits pagination cache`() {
-        val table = ContentElement.Table(rows = listOf(TableRow(cells = emptyList(), isHeader = false)))
+        val table = ContentElement.Table(rows = listOf(TableRow(cells = emptyList())))
         val layout = TableLayout(
             grid = TableGrid.build(table.rows),
             colWidthsPx = intArrayOf(120),
@@ -183,5 +183,76 @@ class PaginationCacheTest {
         val restored = PaginationCache.load(file, "layout", items)
         assertNotNull(restored)
         assertEquals(120, restored!!.single().parts.single().tableLayout!!.colWidthsPx.single())
+    }
+
+    @Test
+    fun `empty table survives cache round trip and malformed table bounds are rejected`() {
+        val emptyTable = ContentElement.Table(rows = emptyList())
+        val emptyItems = listOf(ReaderItem(0, emptyTable))
+        val emptyFile = temporaryFolder.newFile("empty-table.json")
+        PaginationCache.save(
+            emptyFile,
+            "layout",
+            emptyItems,
+            listOf(
+                BookPage(
+                    parts = listOf(PagePart(0, emptyTable, rowStart = 0, rowEnd = 0)),
+                    firstItemIndex = 0,
+                ),
+            ),
+        )
+        val loadedEmpty = PaginationCache.load(emptyFile, "layout", emptyItems)
+        assertNotNull(loadedEmpty)
+        assertEquals(0, loadedEmpty!!.single().parts.single().rowStart)
+        assertEquals(0, loadedEmpty.single().parts.single().rowEnd)
+
+        val table = ContentElement.Table(
+            rows = listOf(
+                TableRow(listOf(TableCell(AnnotatedString("h")))),
+                TableRow(listOf(TableCell(AnnotatedString("r1")))),
+            ),
+        )
+        val layout = TableLayout(
+            grid = TableGrid.build(table.rows),
+            colWidthsPx = intArrayOf(100),
+            rowHeightsPx = intArrayOf(30, 30),
+            fontScale = 1f,
+        )
+        val items = listOf(ReaderItem(0, table))
+        val tableFile = temporaryFolder.newFile("valid-table.json")
+        PaginationCache.save(
+            tableFile,
+            "layout",
+            items,
+            listOf(
+                BookPage(
+                    parts = listOf(PagePart(0, table, rowStart = 0, rowEnd = 2, tableLayout = layout)),
+                    firstItemIndex = 0,
+                ),
+            ),
+        )
+        val raw = tableFile.readText()
+        val lines = raw.lines()
+        assertEquals(2, lines.size)
+
+        // Corrupt rowE beyond rows.size
+        val outOfRangeFile = temporaryFolder.newFile("bad-row-end.json")
+        outOfRangeFile.writeText(lines[0] + "\n" + lines[1].replace("\"rowE\":2", "\"rowE\":5"))
+        assertNull(PaginationCache.load(outOfRangeFile, "layout", items))
+
+        // Corrupt rowE <= rowS
+        val invertedRowsFile = temporaryFolder.newFile("bad-row-order.json")
+        invertedRowsFile.writeText(lines[0] + "\n" + lines[1].replace("\"rowS\":0,\"rowE\":2", "\"rowS\":1,\"rowE\":1"))
+        assertNull(PaginationCache.load(invertedRowsFile, "layout", items))
+
+        // Corrupt hdr=true with rowS=0
+        val badHeaderRepeatFile = temporaryFolder.newFile("bad-hdr.json")
+        badHeaderRepeatFile.writeText(lines[0] + "\n" + lines[1].replace("\"rowE\":2", "\"rowE\":2,\"hdr\":true"))
+        assertNull(PaginationCache.load(badHeaderRepeatFile, "layout", items))
+
+        // Header mismatch rejects before decoding corrupt payload line
+        val mismatchedHeaderFile = temporaryFolder.newFile("fast-reject.json")
+        mismatchedHeaderFile.writeText(lines[0] + "\n{not valid json at all")
+        assertNull(PaginationCache.load(mismatchedHeaderFile, "other-layout", items))
     }
 }

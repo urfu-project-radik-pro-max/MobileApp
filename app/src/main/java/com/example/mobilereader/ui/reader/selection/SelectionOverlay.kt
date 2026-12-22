@@ -5,11 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,7 +17,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.collectLatest
 
 private val HANDLE_RADIUS = SelectionHitRules.HANDLE_RADIUS
 
@@ -26,27 +26,31 @@ private val HANDLE_RADIUS = SelectionHitRules.HANDLE_RADIUS
 fun SelectionHandles(controller: SelectionController, color: Color) {
     if (!controller.active) return
     val radius = with(LocalDensity.current) { HANDLE_RADIUS.toPx() }
-    val frame = rememberFrameTicker()
+    val frame = rememberActiveSurfaceFrameTicker(controller)
 
     Canvas(Modifier.fillMaxSize()) {
-
-
+        controller.selection
+        controller.layoutRevision
         frame.longValue
-        controller.caretOf(SelectionEdge.START)?.let {
-            drawHandle(it, SelectionEdge.START, radius, color)
+        controller.caretPlacementOf(SelectionEdge.START)?.let { placement ->
+            drawHandle(placement.caret, SelectionEdge.START, placement.isRtl, radius, color)
         }
-        controller.caretOf(SelectionEdge.END)?.let {
-            drawHandle(it, SelectionEdge.END, radius, color)
+        controller.caretPlacementOf(SelectionEdge.END)?.let { placement ->
+            drawHandle(placement.caret, SelectionEdge.END, placement.isRtl, radius, color)
         }
     }
 }
 
 
 @Composable
-internal fun rememberFrameTicker(): MutableLongState {
+internal fun rememberActiveSurfaceFrameTicker(controller: SelectionController): MutableLongState {
     val ticker = remember { mutableLongStateOf(0L) }
-    LaunchedEffect(ticker) {
-        while (true) withFrameNanos { ticker.longValue = it }
+    LaunchedEffect(controller) {
+        snapshotFlow { controller.surfaceMoving() }.collectLatest { moving ->
+            if (moving) {
+                while (true) withFrameNanos { ticker.longValue = it }
+            }
+        }
     }
     return ticker
 }
@@ -55,14 +59,14 @@ internal fun rememberFrameTicker(): MutableLongState {
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHandle(
     caret: Rect,
     edge: SelectionEdge,
+    isRtl: Boolean,
     radius: Float,
     color: Color,
 ) {
-    val center = SelectionHitRules.handleCenter(caret, edge, radius)
+    val center = SelectionHitRules.handleCenter(caret, edge, radius, isRtl)
     drawCircle(color = color, radius = radius, center = center)
 
-
-    val corner = if (edge == SelectionEdge.START) {
+    val corner = if (SelectionHitRules.handleHangsLeft(edge, isRtl)) {
         Offset(center.x, center.y - radius)
     } else {
         Offset(center.x - radius, center.y - radius)
@@ -73,12 +77,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHandle(
 
 @Composable
 fun rememberSelectionOnScreen(controller: SelectionController): Boolean {
-    var onScreen by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos { }
-            val next = controller.toolbarBounds() != null
-            if (next != onScreen) onScreen = next
+    val frame = rememberActiveSurfaceFrameTicker(controller)
+    val onScreen by remember(controller) {
+        derivedStateOf {
+            controller.selection
+            controller.layoutRevision
+            frame.longValue
+            controller.toolbarBounds() != null
         }
     }
     return onScreen

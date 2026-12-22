@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -26,16 +27,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.mobilereader.data.AiSettings
 import com.example.mobilereader.data.AppSettings
 import com.example.mobilereader.data.SettingsRepository
 import com.example.mobilereader.data.model.Book
 import com.example.mobilereader.ui.library.LibraryScreen
 import com.example.mobilereader.ui.reader.ReaderScreen
+import com.example.mobilereader.ui.settings.ProfileEntryOrigin
+import com.example.mobilereader.ui.settings.ProfileFlowScreen
+import com.example.mobilereader.ui.settings.ProfileFlowState
+import com.example.mobilereader.ui.settings.SettingsScreen
+import com.example.mobilereader.ui.settings.SignInScreen
+import com.example.mobilereader.ui.settings.handleBack
+import com.example.mobilereader.ui.settings.openProfileSettings
+import com.example.mobilereader.ui.settings.openSignIn
+import com.example.mobilereader.ui.settings.restoreProfileFlowState
 import com.example.mobilereader.ui.theme.MobileReaderTheme
 import com.example.mobilereader.ui.theme.isDark
 import kotlinx.coroutines.CancellationException
@@ -87,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private val bookRepository get() = readerApplication.bookRepository
     private val libraryActions get() = readerApplication.libraryActions
     private var bookRoute by mutableStateOf<BookRoute>(BookRoute.Starting)
+    private var profileFlow by mutableStateOf<ProfileFlowState?>(null)
     private var restoredPickerPending = false
     @get:StringRes
     private var openingProblemResId by mutableStateOf<Int?>(null)
@@ -115,6 +130,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         openingProblemResId = savedInstanceState?.getInt("libraryProblemResId", 0)?.takeIf { it != 0 }
+        profileFlow = restoreProfileFlowState(
+            originName = savedInstanceState?.getString("profileFlowOrigin"),
+            screenName = savedInstanceState?.getString("profileFlowScreen"),
+        )
         if (libraryActions.importing.value) {
             bookRoute = BookRoute.Importing
         }
@@ -153,6 +172,8 @@ class MainActivity : AppCompatActivity() {
                 )
             val readerTutorialPending by readerApplication.settingsRepository.readerTutorialPending
                 .collectAsStateWithLifecycle(initialValue = null)
+            val aiSettings by readerApplication.settingsRepository.aiSettings
+                .collectAsStateWithLifecycle(initialValue = AiSettings())
             val deletingBookId by libraryActions.deletingBookId.collectAsStateWithLifecycle()
             val actionEvent by libraryActions.event.collectAsStateWithLifecycle()
             LaunchedEffect(actionEvent) {
@@ -192,43 +213,113 @@ class MainActivity : AppCompatActivity() {
                     window.statusBarColor = colorScheme.background.toArgb()
                     window.navigationBarColor = colorScheme.background.toArgb()
                 }
-                when (val route = bookRoute) {
-                    is BookRoute.Reading -> {
-                        val returnToLibrary = { bookRoute = BookRoute.Library }
-                        BackHandler(onBack = returnToLibrary)
-                        ReaderScreen(
-                            bookId = route.bookId,
-                            onBack = returnToLibrary,
-                            onMissing = {
-                                openingProblemResId = R.string.library_book_missing
-                                returnToLibrary()
-                            },
-                        )
+                LaunchedEffect(profileFlow != null, appSettings.theme, colorScheme) {
+                    if (profileFlow != null) {
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                        controller.isAppearanceLightStatusBars = !appSettings.theme.isDark()
+                        controller.isAppearanceLightNavigationBars = !appSettings.theme.isDark()
+                        window.statusBarColor = colorScheme.background.toArgb()
+                        window.navigationBarColor = colorScheme.background.toArgb()
                     }
-                    BookRoute.Starting, BookRoute.Picking, BookRoute.Importing -> BookLoadingScreen()
-                    BookRoute.Library -> libraryState.SaveableStateProvider("library") {
-                        LaunchedEffect(Unit) {
-                            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                                try {
-                                    bookRepository.refreshSources()
-                                } catch (problem: CancellationException) {
-                                    throw problem
-                                } catch (problem: Exception) {
-                                    showLibraryCheckError(problem)
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (val route = bookRoute) {
+                        is BookRoute.Reading -> {
+                            val returnToLibrary = { bookRoute = BookRoute.Library }
+                            BackHandler(enabled = profileFlow == null, onBack = returnToLibrary)
+                            ReaderScreen(
+                                bookId = route.bookId,
+                                onBack = returnToLibrary,
+                                onMissing = {
+                                    openingProblemResId = R.string.library_book_missing
+                                    returnToLibrary()
+                                },
+                                onDeleteBook = {
+                                    returnToLibrary()
+                                    deleteBook(route.bookId)
+                                },
+                                onOpenProfileSettings = {
+                                    profileFlow = openProfileSettings(ProfileEntryOrigin.READER)
+                                },
+                                systemBarsActive = profileFlow == null,
+                            )
+                        }
+                        BookRoute.Starting, BookRoute.Picking, BookRoute.Importing -> BookLoadingScreen()
+                        BookRoute.Library -> libraryState.SaveableStateProvider("library") {
+                            LaunchedEffect(Unit) {
+                                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                    try {
+                                        bookRepository.refreshSources()
+                                    } catch (problem: CancellationException) {
+                                        throw problem
+                                    } catch (problem: Exception) {
+                                        showLibraryCheckError(problem)
+                                    }
                                 }
                             }
+                            val books by bookRepository.books.collectAsStateWithLifecycle()
+                            LibraryScreen(
+                                books = books,
+                                openingProblemResId = openingProblemResId,
+                                deletingBookId = deletingBookId,
+                                showTutorialHint = readerTutorialPending == true,
+                                coverFileFor = bookRepository::coverFileFor,
+                                onAddBook = ::pickBook,
+                                onOpenBook = ::openStoredBook,
+                                onDeleteBook = ::deleteBook,
+                                onOpenSettings = {
+                                    profileFlow = openProfileSettings(ProfileEntryOrigin.LIBRARY)
+                                },
+                            )
                         }
-                        val books by bookRepository.books.collectAsStateWithLifecycle()
-                        LibraryScreen(
-                            books = books,
-                            openingProblemResId = openingProblemResId,
-                            deletingBookId = deletingBookId,
-                            showTutorialHint = readerTutorialPending == true,
-                            coverFileFor = bookRepository::coverFileFor,
-                            onAddBook = ::pickBook,
-                            onOpenBook = ::openStoredBook,
-                            onDeleteBook = ::deleteBook,
-                        )
+                    }
+
+                    val activeProfileFlow = profileFlow
+                    if (activeProfileFlow != null) {
+                        BackHandler {
+                            profileFlow = activeProfileFlow.handleBack()
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.background,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {},
+                        ) {
+                            when (activeProfileFlow.screen) {
+                                ProfileFlowScreen.SETTINGS -> SettingsScreen(
+                                    theme = appSettings.theme,
+                                    aiSettings = aiSettings,
+                                    showAppLanguageRow = activeProfileFlow.origin == ProfileEntryOrigin.LIBRARY,
+                                    onToggleTheme = { targetTheme ->
+                                        lifecycleScope.launch {
+                                            readerApplication.settingsRepository.updateApp {
+                                                it.copy(theme = targetTheme)
+                                            }
+                                        }
+                                    },
+                                    onExplanationLanguageChange = { language ->
+                                        lifecycleScope.launch {
+                                            readerApplication.settingsRepository.updateAiSettings {
+                                                it.copy(explanationLanguage = language)
+                                            }
+                                        }
+                                    },
+                                    onParagraphsSentToAiChange = { count ->
+                                        lifecycleScope.launch {
+                                            readerApplication.settingsRepository.updateAiSettings {
+                                                it.copy(paragraphsSentToAi = count)
+                                            }
+                                        }
+                                    },
+                                    onSignOut = {
+                                        profileFlow = activeProfileFlow.openSignIn()
+                                    },
+                                )
+                                ProfileFlowScreen.SIGN_IN -> SignInScreen()
+                            }
+                        }
                     }
                 }
             }
@@ -238,6 +329,8 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("libraryProblemResId", openingProblemResId ?: 0)
         outState.putString("selectedBookId", (bookRoute as? BookRoute.Reading)?.bookId)
+        outState.putString("profileFlowOrigin", profileFlow?.origin?.name)
+        outState.putString("profileFlowScreen", profileFlow?.screen?.name)
         outState.putString("bookRoute", when (bookRoute) {
             BookRoute.Starting -> "starting"
             BookRoute.Library -> "library"
@@ -265,6 +358,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (profileFlow != null) {
+            return super.onKeyDown(keyCode, event)
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             val forward = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
             val pressState = if (forward) {
@@ -302,6 +398,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (profileFlow != null) {
+            return super.onKeyUp(keyCode, event)
+        }
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
             val pressState = if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 val previousState = volumeDownPressState

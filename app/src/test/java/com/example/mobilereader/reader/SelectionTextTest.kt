@@ -19,7 +19,7 @@ class SelectionTextTest {
 
     private fun table(vararg rows: List<String>) = ContentElement.Table(
         rows.map { cells ->
-            TableRow(cells.map { TableCell(AnnotatedString(it)) }, isHeader = false)
+            TableRow(cells.map { TableCell(AnnotatedString(it)) })
         },
     )
 

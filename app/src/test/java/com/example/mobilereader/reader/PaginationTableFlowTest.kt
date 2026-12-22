@@ -38,9 +38,9 @@ class PaginationTableFlowTest {
     fun `table rowCharStart matches flatText offsets and cache round trip`() {
         val table = ContentElement.Table(
             rows = listOf(
-                TableRow(listOf(TableCell(AnnotatedString("r0a")), TableCell(AnnotatedString("r0b"))), isHeader = true),
-                TableRow(listOf(TableCell(AnnotatedString("row1"))), isHeader = false),
-                TableRow(listOf(TableCell(AnnotatedString("row2"))), isHeader = false),
+                TableRow(listOf(TableCell(AnnotatedString("r0a")), TableCell(AnnotatedString("r0b")))),
+                TableRow(listOf(TableCell(AnnotatedString("row1")))),
+                TableRow(listOf(TableCell(AnnotatedString("row2")))),
             ),
         )
         val flat = table.flatText()

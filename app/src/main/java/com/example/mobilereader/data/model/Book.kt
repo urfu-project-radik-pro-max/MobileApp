@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class BookFormat {
-    EPUB, FB2, MOBI, TXT, MD
+    EPUB
 }
 
 @Serializable
@@ -30,12 +30,6 @@ data class ReadingProgress(
 )
 
 
-interface Timestamped<T> {
-    val updatedAtMillis: Long
-    fun withUpdatedAt(millis: Long): T
-}
-
-
 @Serializable
 data class Bookmark(
     val id: String,
@@ -43,16 +37,8 @@ data class Bookmark(
     val chapterIndex: Int,
     val preview: String,
     val createdAtMillis: Long,
-
-
-    val orphaned: Boolean = false,
     val textPosition: BookTextPosition? = null,
-
-    val bookId: String = "",
-    override val updatedAtMillis: Long = 0L,
-) : Timestamped<Bookmark> {
-    override fun withUpdatedAt(millis: Long) = copy(updatedAtMillis = millis)
-}
+)
 
 
 @Serializable
@@ -69,14 +55,7 @@ data class Quote(
     val endChar: Int = -1,
     val startPosition: BookTextPosition? = null,
     val endPosition: BookTextPosition? = null,
-
-    val note: String? = null,
-
-    val bookId: String = "",
-    override val updatedAtMillis: Long = 0L,
-) : Timestamped<Quote> {
-    override fun withUpdatedAt(millis: Long) = copy(updatedAtMillis = millis)
-}
+)
 
 
 @Serializable
@@ -126,32 +105,3 @@ data class Book(
     val description: String? = null,
     val language: String? = null,
 )
-
-
-@Serializable
-data class Shelf(
-    val id: String,
-
-    val name: String = "",
-
-
-    val bookIds: List<String> = emptyList(),
-    val createdAtMillis: Long,
-
-
-    val sortKey: Long = 0L,
-    override val updatedAtMillis: Long = 0L,
-) : Timestamped<Shelf> {
-    override fun withUpdatedAt(millis: Long) = copy(updatedAtMillis = millis)
-}
-
-
-fun bookOrderKey(bookId: String): String = "b:$bookId"
-
-fun shelfOrderKey(shelfId: String): String = "s:$shelfId"
-
-
-val Book.sortTs: Long get() = lastOpenedAtMillis ?: addedAtMillis
-
-
-val Shelf.sortTs: Long get() = if (sortKey != 0L) sortKey else createdAtMillis

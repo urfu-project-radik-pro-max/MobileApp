@@ -10,10 +10,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
@@ -26,8 +23,20 @@ object FixedWhiteColors {
     val tertiary = Color(0xFFA47B69)
     val background = Color(0xFFFAF7F0)
     val text = Color(0xFF292923)
-    val idiomHighlight = Color(0xFFE4EBDD)
 }
+
+object FixedOledColors {
+    val primary = Color(0xFFA8CDB5)
+    val secondary = Color(0xFFB3CBBC)
+    val tertiary = Color(0xFFEBBCA8)
+    val background = Color(0xFF000000)
+    val text = Color(0xFFE3E3DD)
+}
+
+private val oledSurfaceContainer = Color(0xFF161817)
+private val oledSurfaceContainerHigh = Color(0xFF1B211D)
+private val oledSurfaceContainerHighest = Color(0xFF2A312D)
+private val oledSecondaryContainer = Color(0xFF34483E)
 
 private val lightOnSoftAccent = lerp(FixedWhiteColors.text, Color.Black, 0.40f)
 private val lightSecondaryText = lerp(FixedWhiteColors.text, FixedWhiteColors.primary, 0.40f)
@@ -76,34 +85,27 @@ fun MobileReaderTheme(
     content: @Composable () -> Unit,
 ) {
     val colorScheme = appColorSchemeFor(theme, dynamicColor)
-    val extras = mobileReaderColorsFor(theme, colorScheme, dynamicColor)
 
-    CompositionLocalProvider(LocalMobileReaderColors provides extras) {
-        MaterialExpressiveTheme(
-            colorScheme = colorScheme,
-            motionScheme = MotionScheme.expressive(),
-            content = content,
-        )
-    }
+    MaterialExpressiveTheme(
+        colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
+        content = content,
+    )
 }
 
 
 @Composable
 fun appColorSchemeFor(theme: AppTheme, dynamicColor: Boolean): ColorScheme {
+    if (!dynamicColor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        return colorSchemeFor(theme)
+    }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     return remember(theme, dynamicColor, context, configuration) {
-        val dynamicScheme = if (
-            dynamicColor &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        ) {
-            if (theme.isDark()) {
-                dynamicDarkColorScheme(context)
-            } else {
-                dynamicLightColorScheme(context)
-            }
+        val dynamicScheme = if (theme.isDark()) {
+            dynamicDarkColorScheme(context)
         } else {
-            null
+            dynamicLightColorScheme(context)
         }
         resolveAppColorScheme(theme, dynamicScheme)
     }
@@ -121,110 +123,6 @@ fun AppTheme.isDark(): Boolean = this == AppTheme.OLED
 fun colorSchemeFor(theme: AppTheme): ColorScheme = when (theme) {
     AppTheme.WHITE -> LightColorScheme
     AppTheme.OLED -> MidnightColorScheme
-}
-
-
-val AppTheme.swatch: Pair<Color, Color>
-    get() = when (this) {
-        AppTheme.WHITE -> FixedWhiteColors.background to FixedWhiteColors.primary
-        AppTheme.OLED -> Color(0xFF000000) to Color(0xFF7BD69B)
-    }
-
-
-@Immutable
-data class MobileReaderExtraColors(
-
-    val headerTop: Color,
-    val headerBottom: Color,
-
-    val glass: Color,
-
-    val chip: Color,
-
-    val pill: Color,
-
-    val pill60: Color,
-
-    val lift: Color,
-
-    val nav: Color,
-
-    val folder: Color,
-
-    val ink: Color,
-
-    val ink2: Color,
-)
-
-private val LightExtraColors = MobileReaderExtraColors(
-    headerTop = lightPrimaryContainer,
-    headerBottom = lightSurfaceContainerLow,
-    glass = FixedWhiteColors.background.copy(alpha = 0.55f),
-    chip = lightSurfaceContainerHigh,
-    pill = FixedWhiteColors.background.copy(alpha = 0.94f),
-    pill60 = FixedWhiteColors.background.copy(alpha = 0.62f),
-    lift = FixedWhiteColors.background.copy(alpha = 0.82f),
-    nav = lightSurfaceContainerHigh,
-    folder = FixedWhiteColors.primary.copy(alpha = 0.13f),
-    ink = FixedWhiteColors.text,
-    ink2 = lightSecondaryText,
-)
-
-private val MidnightExtraColors = MobileReaderExtraColors(
-    headerTop = Color(0xFF131A14),
-    headerBottom = Color(0xFF000000),
-    glass = Color.White.copy(alpha = 0.08f),
-    chip = Color(0xFF191D19),
-    pill = Color(0xFF191D19).copy(alpha = 0.94f),
-    pill60 = Color(0xFF191D19).copy(alpha = 0.60f),
-    lift = Color(0xFF1E241E).copy(alpha = 0.84f),
-    nav = Color(0xFF181C18),
-    folder = Color(0xFF7BD69B).copy(alpha = 0.14f),
-    ink = Color(0xFFE8EDE7),
-    ink2 = Color(0xFFB9C2B8),
-)
-
-val LocalMobileReaderColors = staticCompositionLocalOf { LightExtraColors }
-
-private fun fixedMobileReaderColors(theme: AppTheme): MobileReaderExtraColors = when (theme) {
-    AppTheme.WHITE -> LightExtraColors
-    AppTheme.OLED -> MidnightExtraColors
-}
-
-
-internal fun mobileReaderColorsFor(
-    theme: AppTheme,
-    scheme: ColorScheme,
-    dynamicColor: Boolean,
-): MobileReaderExtraColors = if (
-    dynamicColor &&
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-) {
-    dynamicMobileReaderColors(scheme, dark = theme.isDark())
-} else {
-    fixedMobileReaderColors(theme)
-}
-
-
-internal fun dynamicMobileReaderColors(scheme: ColorScheme, dark: Boolean): MobileReaderExtraColors {
-    val raisedSurface = if (dark) scheme.surfaceContainerHighest else scheme.surfaceContainerLowest
-    return MobileReaderExtraColors(
-        headerTop = scheme.primaryContainer,
-        headerBottom = scheme.surfaceContainerLow,
-        glass = if (dark) {
-            scheme.onPrimaryContainer.copy(alpha = 0.10f)
-        } else {
-            scheme.surfaceContainerLowest.copy(alpha = 0.62f)
-        },
-        chip = scheme.surfaceContainerHigh,
-        pill = raisedSurface.copy(alpha = 0.94f),
-        pill60 = raisedSurface.copy(alpha = 0.62f),
-        lift = scheme.surfaceContainerHigh.copy(alpha = 0.84f),
-        nav = scheme.surfaceContainerHigh,
-        folder = scheme.primary.copy(alpha = if (dark) 0.20f else 0.14f),
-        ink = scheme.onPrimaryContainer,
-        ink2 = scheme.onPrimaryContainer.copy(alpha = 0.76f),
-    )
 }
 
 
@@ -270,27 +168,27 @@ private val LightColorScheme: ColorScheme = lightColorScheme(
 
 
 private val MidnightColorScheme: ColorScheme = darkColorScheme(
-    primary = Color(0xFF7BD69B),
+    primary = FixedOledColors.primary,
     onPrimary = Color(0xFF06140B),
-    primaryContainer = Color(0xFF7BD69B),
+    primaryContainer = FixedOledColors.primary,
     onPrimaryContainer = Color(0xFF06140B),
-    inversePrimary = Color(0xFF2A6A47),
-    secondary = Color(0xFFA9C9B3),
+    inversePrimary = Color(0xFF3E634D),
+    secondary = FixedOledColors.secondary,
     onSecondary = Color(0xFF14301F),
-    secondaryContainer = Color(0xFF2B4636),
-    onSecondaryContainer = Color(0xFFC5E5CE),
-    tertiary = Color(0xFFA0CFD8),
-    onTertiary = Color(0xFF00363E),
-    tertiaryContainer = Color(0xFF1E4C55),
-    onTertiaryContainer = Color(0xFFBCEBF4),
-    background = Color(0xFF000000),
-    onBackground = Color(0xFFE8EDE7),
-    surface = Color(0xFF000000),
-    onSurface = Color(0xFFE8EDE7),
+    secondaryContainer = oledSecondaryContainer,
+    onSecondaryContainer = Color(0xFFD6E8DC),
+    tertiary = FixedOledColors.tertiary,
+    onTertiary = Color(0xFF47271A),
+    tertiaryContainer = Color(0xFF5D3A2B),
+    onTertiaryContainer = Color(0xFFFFDBCC),
+    background = FixedOledColors.background,
+    onBackground = FixedOledColors.text,
+    surface = FixedOledColors.background,
+    onSurface = FixedOledColors.text,
     surfaceVariant = Color(0xFF2A332B),
     onSurfaceVariant = Color(0xFF8D998C),
-    surfaceTint = Color(0xFF7BD69B),
-    inverseSurface = Color(0xFFE8EDE7),
+    surfaceTint = FixedOledColors.primary,
+    inverseSurface = FixedOledColors.text,
     inverseOnSurface = Color(0xFF1A1F1A),
     error = Color(0xFFFF9E93),
     onError = Color(0xFF5A1408),
@@ -303,7 +201,7 @@ private val MidnightColorScheme: ColorScheme = darkColorScheme(
     surfaceDim = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF121612),
     surfaceContainerLow = Color(0xFF0A0C0A),
-    surfaceContainer = Color(0xFF101310),
-    surfaceContainerHigh = Color(0xFF191D19),
-    surfaceContainerHighest = Color(0xFF222722),
+    surfaceContainer = oledSurfaceContainer,
+    surfaceContainerHigh = oledSurfaceContainerHigh,
+    surfaceContainerHighest = oledSurfaceContainerHighest,
 )

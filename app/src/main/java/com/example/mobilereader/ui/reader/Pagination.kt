@@ -2,15 +2,17 @@ package com.example.mobilereader.ui.reader
 
 import android.graphics.BitmapFactory
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mobilereader.data.ReaderSettings
 import com.example.mobilereader.data.model.ContentElement
 import kotlinx.coroutines.yield
-import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -48,7 +50,130 @@ class BookPage(
 )
 
 
-const val LAYOUT_ENGINE_VERSION = 17
+const val LAYOUT_ENGINE_VERSION = 18
+
+internal data class MeasuredParagraphLayout(
+    val lineCount: Int,
+    val heightPx: Int,
+    val lineBottom: (Int) -> Float,
+    val lineEnd: (Int) -> Int,
+)
+
+internal data class ParagraphPageFit(
+    val sliceEnd: Int,
+    val nextCharOffset: Int,
+    val heightPx: Int,
+    val completesElement: Boolean,
+)
+
+internal inline fun fitParagraphSlice(
+    fullText: AnnotatedString,
+    charOffset: Int,
+    bidiText: BidiLayoutText,
+    fullLayout: MeasuredParagraphLayout,
+    availableHeightPx: Int,
+    bottomPaddingPx: Int,
+    canBreakPage: Boolean,
+    measureSlice: (AnnotatedString) -> Int,
+): ParagraphPageFit? {
+    if (fullLayout.heightPx + bottomPaddingPx <= availableHeightPx) {
+        return ParagraphPageFit(
+            sliceEnd = fullText.length,
+            nextCharOffset = fullText.length,
+            heightPx = fullLayout.heightPx,
+            completesElement = true,
+        )
+    }
+    if (fullLayout.lineCount <= 1) {
+        return if (canBreakPage) {
+            null
+        } else {
+            ParagraphPageFit(
+                sliceEnd = fullText.length,
+                nextCharOffset = fullText.length,
+                heightPx = fullLayout.heightPx,
+                completesElement = true,
+            )
+        }
+    }
+    if (availableHeightPx <= 0 || fullLayout.lineBottom(0) > availableHeightPx) {
+        if (canBreakPage) return null
+    }
+
+    var endLine = 0
+    while (endLine + 1 < fullLayout.lineCount &&
+        fullLayout.lineBottom(endLine + 1) <= availableHeightPx
+    ) {
+        endLine++
+    }
+
+    while (endLine >= 0) {
+        if (endLine == fullLayout.lineCount - 1) {
+            endLine--
+            continue
+        }
+        val rawEnd = (charOffset + bidiText.sourceOffset(fullLayout.lineEnd(endLine)))
+            .coerceIn(charOffset, fullText.length)
+        if (rawEnd <= charOffset) {
+            endLine--
+            continue
+        }
+        val completesElement = rawEnd >= fullText.length
+        var sliceEnd = rawEnd
+        if (!completesElement) {
+            while (sliceEnd > charOffset &&
+                (fullText.text[sliceEnd - 1] == '\n' || fullText.text[sliceEnd - 1] == '\r')
+            ) {
+                sliceEnd--
+            }
+        }
+        val sliceHeightPx = if (sliceEnd == fullText.length) {
+            fullLayout.heightPx
+        } else {
+            measureSlice(fullText.subSequence(charOffset, sliceEnd))
+        }
+        val endingPaddingPx = if (completesElement) bottomPaddingPx else 0
+        if (sliceHeightPx + endingPaddingPx <= availableHeightPx) {
+            return ParagraphPageFit(
+                sliceEnd = sliceEnd,
+                nextCharOffset = rawEnd,
+                heightPx = sliceHeightPx,
+                completesElement = completesElement,
+            )
+        }
+        endLine--
+    }
+
+    if (canBreakPage) return null
+
+    var rawEnd = (charOffset + bidiText.sourceOffset(fullLayout.lineEnd(0)))
+        .coerceIn(charOffset, fullText.length)
+    if (rawEnd <= charOffset) {
+        val nextCodePoint = fullText.text.codePointAt(charOffset)
+        rawEnd = (charOffset + Character.charCount(nextCodePoint))
+            .coerceAtMost(fullText.length)
+    }
+    val completesElement = rawEnd >= fullText.length
+    var sliceEnd = rawEnd
+    if (!completesElement) {
+        while (sliceEnd > charOffset &&
+            (fullText.text[sliceEnd - 1] == '\n' || fullText.text[sliceEnd - 1] == '\r')
+        ) {
+            sliceEnd--
+        }
+    }
+    val sliceHeightPx = if (sliceEnd == fullText.length) {
+        fullLayout.heightPx
+    } else {
+        measureSlice(fullText.subSequence(charOffset, sliceEnd))
+    }
+    return ParagraphPageFit(
+        sliceEnd = sliceEnd,
+        nextCharOffset = rawEnd,
+        heightPx = sliceHeightPx,
+        completesElement = completesElement,
+    )
+}
 
 class PaginationSpec(
     val contentWidthPx: Int,
@@ -138,17 +263,6 @@ suspend fun paginateBook(
                         is ContentElement.Paragraph -> element.text
                         is ContentElement.Heading -> element.styledText
                     }
-                    if (fullText.isEmpty()) {
-                        val emptyHeightPx = topPaddingPx + bottomPaddingPx
-                        if (emptyHeightPx > spec.contentHeightPx - usedHeightPx &&
-                            parts.isNotEmpty()
-                        ) {
-                            closePage()
-                        }
-                        addPart(PagePart(index, element, text = fullText, charStart = 0, charEnd = 0),
-                            emptyHeightPx, index)
-                        continue
-                    }
                     val (startInset, endInset) = ReaderMetrics.horizontalInsets(
                         element,
                         contentWidthPx.toDp(),
@@ -156,6 +270,52 @@ suspend fun paginateBook(
                     )
                     val textWidthPx = (contentWidthPx -
                         startInset.roundToPx() - endInset.roundToPx()).coerceAtLeast(1)
+
+                    fun measureText(display: AnnotatedString, style: TextStyle): TextLayoutResult =
+                        measurer.measure(
+                            text = display,
+                            style = style,
+                            constraints = Constraints.fixedWidth(textWidthPx),
+                            layoutDirection = LayoutDirection.Ltr,
+                            density = spec.density,
+                            placeholders = inlineImagePlaceholders(
+                                text = display,
+                                availableWidthPx = textWidthPx,
+                                fontSizePx = style.fontSize.toPx(),
+                            ),
+                        )
+
+                    if (fullText.isEmpty()) {
+                        val textStyle = ReaderMetrics.textStyle(
+                            element,
+                            spec.settings,
+                            spec.fontSize,
+                            isParagraphStart = true,
+                            bookFonts = spec.bookFonts,
+                            language = spec.language,
+                        )
+                        val emptyLayout = measureText(fullText, textStyle)
+                        val emptyHeightPx = topPaddingPx + emptyLayout.size.height + bottomPaddingPx
+                        if (emptyHeightPx > spec.contentHeightPx - usedHeightPx &&
+                            parts.isNotEmpty()
+                        ) {
+                            closePage()
+                        }
+                        addPart(
+                            PagePart(
+                                itemIndex = index,
+                                element = element,
+                                text = fullText,
+                                charStart = 0,
+                                charEnd = 0,
+                                allowsVerticalScroll = emptyHeightPx > spec.contentHeightPx,
+                            ),
+                            emptyHeightPx,
+                            index,
+                        )
+                        continue
+                    }
+
                     var charOffset = 0
                     while (charOffset < fullText.length) {
                         val fragment = fullText.subSequence(charOffset, fullText.length)
@@ -169,67 +329,48 @@ suspend fun paginateBook(
                             bookFonts = spec.bookFonts,
                             language = spec.language,
                         )
-                        val layout = measurer.measure(
-                            text = bidiText.display,
-                            style = textStyle,
-                            constraints = Constraints(maxWidth = textWidthPx),
-                            placeholders = inlineImagePlaceholders(
-                                text = bidiText.display,
-                                availableWidthPx = textWidthPx,
-                                fontSizePx = textStyle.fontSize.toPx(),
-                            ),
-                        )
+                        val layout = measureText(bidiText.display, textStyle)
                         val firstPaddingPx = if (paragraphStart) topPaddingPx else 0
                         val availableHeightPx = spec.contentHeightPx -
                             usedHeightPx - firstPaddingPx
-                        if (layout.getLineBottom(0) > availableHeightPx &&
-                            parts.isNotEmpty()
-                        ) {
+                        val fit = fitParagraphSlice(
+                            fullText = fullText,
+                            charOffset = charOffset,
+                            bidiText = bidiText,
+                            fullLayout = MeasuredParagraphLayout(
+                                lineCount = layout.lineCount,
+                                heightPx = layout.size.height,
+                                lineBottom = layout::getLineBottom,
+                                lineEnd = layout::getLineEnd,
+                            ),
+                            availableHeightPx = availableHeightPx,
+                            bottomPaddingPx = bottomPaddingPx,
+                            canBreakPage = parts.isNotEmpty(),
+                            measureSlice = { slice ->
+                                measureText(BidiLayoutText.of(slice).display, textStyle).size.height
+                            },
+                        )
+                        if (fit == null) {
                             closePage()
                             continue
                         }
-                        var endLine = 0
-                        while (endLine + 1 < layout.lineCount &&
-                            layout.getLineBottom(endLine + 1) <= availableHeightPx
-                        ) {
-                            endLine++
-                        }
-                        val lastLine = endLine == layout.lineCount - 1
-                        var fragmentEnd = if (lastLine) {
-                            fullText.length
-                        } else {
-                            charOffset + bidiText.sourceOffset(layout.getLineEnd(endLine))
-                        }
-                        if (fragmentEnd <= charOffset) {
-                            val nextCodePoint = fullText.text.codePointAt(charOffset)
-                            fragmentEnd = (charOffset + Character.charCount(nextCodePoint))
-                                .coerceAtMost(fullText.length)
-                        }
-                        val completesElement = fragmentEnd == fullText.length
-                        val endingPaddingPx = if (completesElement) bottomPaddingPx else 0
-                        val measuredHeightPx = ceil(layout.getLineBottom(endLine)).toInt()
-                        val totalHeightPx = firstPaddingPx + measuredHeightPx + endingPaddingPx
-                        if (totalHeightPx > spec.contentHeightPx - usedHeightPx &&
-                            parts.isNotEmpty()
-                        ) {
-                            closePage()
-                            continue
-                        }
+                        val endingPaddingPx = if (fit.completesElement) bottomPaddingPx else 0
+                        val totalHeightPx = firstPaddingPx + fit.heightPx + endingPaddingPx
                         addPart(
                             PagePart(
                                 itemIndex = index,
                                 element = element,
-                                text = fullText.subSequence(charOffset, fragmentEnd),
+                                text = fullText.subSequence(charOffset, fit.sliceEnd),
                                 isParagraphStart = paragraphStart,
                                 charStart = charOffset,
-                                charEnd = fragmentEnd,
+                                charEnd = fit.sliceEnd,
                                 allowsVerticalScroll = totalHeightPx > spec.contentHeightPx,
                             ),
                             totalHeightPx,
                             index,
                             charOffset,
                         )
-                        charOffset = fragmentEnd
+                        charOffset = fit.nextCharOffset
                         if (charOffset < fullText.length) closePage()
                     }
                 }
@@ -372,10 +513,14 @@ internal fun flowImageSizePx(
     contentWidthPx: Int,
     fontSizePx: Float,
     maxHeightPx: Int,
+    probeIfMissing: Boolean = true,
+    aspectRatioOverride: Float? = null,
 ): FlowImageSize {
     val availableWidth = contentWidthPx.coerceAtLeast(1)
     val availableHeight = maxHeightPx.coerceAtLeast(1)
-    val heightPerWidth = imageAspectRatio(element.path) ?: 1.4f
+    val heightPerWidth = aspectRatioOverride
+        ?: (if (probeIfMissing) imageAspectRatio(element.path) else cachedImageAspectRatio(element.path))
+        ?: 1.4f
     val requestedWidth = when {
         element.widthFrac != null -> availableWidth * element.widthFrac.coerceIn(0.01f, 1f)
         element.widthEm != null -> element.widthEm.coerceAtLeast(0.05f) * fontSizePx
@@ -391,7 +536,12 @@ internal fun flowImageSizePx(
     )
 }
 
+internal fun cachedImageAspectRatio(path: String): Float? = synchronized(imageAspectCacheLock) {
+    imageAspectCache[path]
+}
+
 internal fun imageAspectRatio(path: String): Float? {
+    cachedImageAspectRatio(path)?.let { return it }
     val rasterAspectRatio = runCatching {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, options)
@@ -401,13 +551,38 @@ internal fun imageAspectRatio(path: String): Float? {
             null
         }
     }.getOrNull()
-    return rasterAspectRatio ?: svgFileAspectRatio(path)
+    val resolved = rasterAspectRatio ?: svgFileAspectRatio(path)
+    if (resolved != null) {
+        synchronized(imageAspectCacheLock) {
+            imageAspectCache[path] = resolved
+        }
+    }
+    return resolved
+}
+
+private const val MAX_IMAGE_ASPECT_CACHE_ENTRIES = 512
+private const val SVG_HEADER_PROBE_BYTES = 4096
+
+private val imageAspectCacheLock = Any()
+private val imageAspectCache = object : LinkedHashMap<String, Float>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Float>?): Boolean =
+        size > MAX_IMAGE_ASPECT_CACHE_ENTRIES
 }
 
 private fun svgFileAspectRatio(path: String): Float? {
     if (!path.endsWith(".svg", ignoreCase = true)) return null
-    val head = runCatching { java.io.File(path).readText().take(4096) }.getOrNull()
-        ?: return null
+    val head = runCatching {
+        java.io.FileInputStream(path).use { input ->
+            val buffer = ByteArray(SVG_HEADER_PROBE_BYTES)
+            var total = 0
+            while (total < buffer.size) {
+                val read = input.read(buffer, total, buffer.size - total)
+                if (read <= 0) break
+                total += read
+            }
+            String(buffer, 0, total, Charsets.UTF_8)
+        }
+    }.getOrNull() ?: return null
     return svgAspectRatio(head)
 }
 
@@ -433,13 +608,4 @@ internal fun svgAspectRatio(markup: String): Float? {
         return viewBox[3] / viewBox[2]
     }
     return null
-}
-
-
-internal fun retreatToWordBoundary(text: String, start: Int, end: Int): Int {
-    if (end >= text.length) return end
-    if (text[end - 1].isWhitespace() || text[end].isWhitespace()) return end
-    var i = end - 1
-    while (i > start && !text[i].isWhitespace()) i--
-    return if (i <= start) end else i + 1
 }

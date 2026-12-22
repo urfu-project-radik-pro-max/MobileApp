@@ -6,6 +6,9 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -17,50 +20,19 @@ internal data class ReaderResourceLimits(
     val maxCompressionRatio: Long = 2_000,
     val compressionRatioCheckFromBytes: Long = 8L * 1024 * 1024,
     val maxPackageXmlBytes: Long = 16L * 1024 * 1024,
-    val maxTextBytes: Long = 16L * 1024 * 1024,
     val maxChapterBytes: Long = 32L * 1024 * 1024,
     val maxStylesheetBytes: Long = 8L * 1024 * 1024,
     val maxCoverBytes: Long = 32L * 1024 * 1024,
     val maxImageBytes: Long = 64L * 1024 * 1024,
     val maxFontBytes: Long = 32L * 1024 * 1024,
-    val maxFb2Bytes: Long = 256L * 1024 * 1024,
-    val maxFb2SanitizedBytes: Long = 64L * 1024 * 1024,
-    val maxFb2BinaryBytes: Long = 64L * 1024 * 1024,
-    val maxFb2BinaryAggregateBytes: Long = 256L * 1024 * 1024,
-    val maxFb2BinaryCount: Int = 4_096,
-    val maxFb2StructuralDepth: Int = 256,
-    val maxFb2StylesheetCount: Int = 256,
-    val maxFb2StylesheetAggregateBytes: Long = 32L * 1024 * 1024,
-    val maxMobiRecords: Int = 20_000,
-    val maxMobiRecordBytes: Long = 64L * 1024 * 1024,
-    val maxMobiIndexRecordBytes: Long = 16L * 1024 * 1024,
-    val maxMobiReadAggregateBytes: Long = 768L * 1024 * 1024,
-    val maxMobiTextBytes: Long = 32L * 1024 * 1024,
-    val maxMobiHuffDictionaryBytes: Long = 32L * 1024 * 1024,
-    val maxMobiIndexEntries: Int = 100_000,
-    val maxMobiIndexValues: Int = 250_000,
-    val maxMobiTagxEntries: Int = 1_024,
-    val maxMobiCncxEntries: Int = 100_000,
-    val maxMobiCncxBytes: Long = 32L * 1024 * 1024,
-    val maxKf8Parts: Int = 20_000,
-    val maxKf8Fragments: Int = 250_000,
-    val maxKf8PartBytes: Long = 32L * 1024 * 1024,
-    val maxKf8AssembledBytes: Long = 64L * 1024 * 1024,
-    val maxKf8FlowAggregateBytes: Long = 64L * 1024 * 1024,
-    val maxKf8Markers: Int = 100_000,
-    val maxKf8MarkerExpansionBytes: Long = 8L * 1024 * 1024,
-    val maxKf8CssFlowBytes: Long = 8L * 1024 * 1024,
-    val maxKf8CssAggregateBytes: Long = 64L * 1024 * 1024,
-    val maxKf8CssExpandedBytes: Long = 128L * 1024 * 1024,
-    val maxKf8CssExpandedSheets: Int = 4_096,
-    val maxKf8CssExpansionOperations: Int = 16_384,
-    val maxKindleCssMediaDepth: Int = 256,
-    val maxKindleCssMediaOperations: Int = 16_384,
     val maxEpubCssExpandedSheets: Int = 4_096,
     val maxEpubCssExpansionOperations: Int = 16_384,
     val maxEpubCssExpandedBytes: Long = 128L * 1024 * 1024,
     val maxHtmlGeneratedRunChars: Int = HtmlExpansionBudget.DEFAULT_MAX_GENERATED_RUN_CHARS,
     val maxHtmlGeneratedTotalChars: Long = HtmlExpansionBudget.DEFAULT_MAX_GENERATED_TOTAL_CHARS,
+    val maxSvgEmbeddedImageBytes: Long = 2L * 1024 * 1024,
+    val maxSvgEmbeddedTotalBytes: Long = 4L * 1024 * 1024,
+    val maxInlineSvgChars: Int = 8 * 1024 * 1024,
 ) {
     init {
         require(maxArchiveEntries > 0)
@@ -69,50 +41,19 @@ internal data class ReaderResourceLimits(
         require(maxCompressionRatio > 0)
         require(compressionRatioCheckFromBytes >= 0)
         require(maxPackageXmlBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxTextBytes in 1..Int.MAX_VALUE.toLong())
         require(maxChapterBytes in 1..Int.MAX_VALUE.toLong())
         require(maxStylesheetBytes in 1..Int.MAX_VALUE.toLong())
         require(maxCoverBytes in 1..Int.MAX_VALUE.toLong())
         require(maxImageBytes > 0)
         require(maxFontBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2Bytes > 0)
-        require(maxFb2SanitizedBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2BinaryBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2BinaryAggregateBytes > 0)
-        require(maxFb2BinaryCount > 0)
-        require(maxFb2StructuralDepth > 0)
-        require(maxFb2StylesheetCount > 0)
-        require(maxFb2StylesheetAggregateBytes > 0)
-        require(maxMobiRecords > 0)
-        require(maxMobiRecordBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiIndexRecordBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiReadAggregateBytes > 0)
-        require(maxMobiTextBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiHuffDictionaryBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiIndexEntries > 0)
-        require(maxMobiIndexValues > 0)
-        require(maxMobiTagxEntries > 0)
-        require(maxMobiCncxEntries > 0)
-        require(maxMobiCncxBytes > 0)
-        require(maxKf8Parts > 0)
-        require(maxKf8Fragments > 0)
-        require(maxKf8PartBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxKf8AssembledBytes > 0)
-        require(maxKf8FlowAggregateBytes > 0)
-        require(maxKf8Markers > 0)
-        require(maxKf8MarkerExpansionBytes > 0)
-        require(maxKf8CssFlowBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxKf8CssAggregateBytes > 0)
-        require(maxKf8CssExpandedBytes > 0)
-        require(maxKf8CssExpandedSheets > 0)
-        require(maxKf8CssExpansionOperations > 0)
-        require(maxKindleCssMediaDepth > 0)
-        require(maxKindleCssMediaOperations > 0)
         require(maxEpubCssExpandedSheets > 0)
         require(maxEpubCssExpansionOperations > 0)
         require(maxEpubCssExpandedBytes > 0)
         require(maxHtmlGeneratedRunChars > 0)
         require(maxHtmlGeneratedTotalChars > 0)
+        require(maxSvgEmbeddedImageBytes in 1..Int.MAX_VALUE.toLong())
+        require(maxSvgEmbeddedTotalBytes > 0)
+        require(maxInlineSvgChars > 0)
     }
 
     companion object {
@@ -136,27 +77,29 @@ internal class ResourceLimitException(
 ) : IOException(message)
 
 
-private fun Throwable.resourceLimitFailure(): ResourceLimitException? {
-    var current: Throwable? = this
-    repeat(8) {
-        if (current is ResourceLimitException) return current
-        val next = current?.cause
-        if (next == null || next === current) return null
-        current = next
+internal fun moveFileAtomically(source: File, target: File) {
+    target.parentFile?.mkdirs()
+    try {
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(
+            source.toPath(),
+            target.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+        )
     }
-    return null
-}
-
-internal fun Throwable.isResourceLimitFailure(): Boolean = resourceLimitFailure() != null
-
-internal fun Throwable.rethrowIfResourceLimit() {
-    resourceLimitFailure()?.let { throw it }
 }
 
 
 internal class ArchiveResourceBudget(
     private val zip: ZipFile,
     private val limits: ReaderResourceLimits = ReaderResourceLimits.DEFAULT,
+    private val checkActive: () -> Unit = {},
 ) {
     private var bytesRead = 0L
 
@@ -165,6 +108,7 @@ internal class ArchiveResourceBudget(
     }
 
     private fun validateDirectory() {
+        checkActive()
         if (zip.size() > limits.maxArchiveEntries) {
             throw ResourceLimitException(
                 ResourceLimitKind.ENTRY_COUNT,
@@ -174,6 +118,7 @@ internal class ArchiveResourceBudget(
         var declared = 0L
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
+            checkActive()
             val size = entries.nextElement().size
             if (size <= 0L) continue
             if (size > limits.maxArchiveDeclaredBytes - declared) {
@@ -244,9 +189,8 @@ internal class ArchiveResourceBudget(
             throw error
         }
 
-        target.parentFile?.mkdirs()
-        val partial = File(target.parentFile, target.name + ".tmp")
-        partial.delete()
+        val parentDir = target.parentFile?.apply { mkdirs() }
+        val partial = File.createTempFile("${target.name}.", ".tmp", parentDir)
         val archiveInput = try {
             zip.getInputStream(entry)
         } catch (error: IOException) {
@@ -261,20 +205,19 @@ internal class ArchiveResourceBudget(
                     copyBounded(input, output, maxBytes, label)
                 }
             }
-            if (!partial.renameTo(target)) {
-                throw IOException("Could not publish extracted $label")
+            if (partial.length() == 0L) {
+                if (optional) return false
+                throw IOException("Empty archive entry for $label")
             }
+            moveFileAtomically(partial, target)
             return true
         } catch (error: ResourceLimitException) {
-            partial.delete()
             if (optional && error.kind == ResourceLimitKind.ENTRY_SIZE) return false
             throw error
         } catch (_: OptionalArchiveReadException) {
-            partial.delete()
             return false
-        } catch (error: Throwable) {
+        } finally {
             partial.delete()
-            throw error
         }
     }
 
@@ -319,6 +262,7 @@ internal class ArchiveResourceBudget(
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var entryBytes = 0L
         while (true) {
+            checkActive()
             val count = input.read(buffer)
             if (count < 0) return
             if (count == 0) continue

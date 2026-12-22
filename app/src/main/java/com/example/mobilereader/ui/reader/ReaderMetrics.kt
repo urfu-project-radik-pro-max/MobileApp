@@ -50,7 +50,6 @@ object ReaderMetrics {
     ): Pair<Dp, Dp> {
         val kindInset = when ((element as? ContentElement.Paragraph)?.style) {
             ParagraphStyle.QUOTE -> 20.dp
-            ParagraphStyle.POEM -> 24.dp
             else -> 0.dp
         }
         return kindInset to 0.dp
@@ -244,7 +243,6 @@ object ReaderMetrics {
 
 
     val tableCellPadding = 6.dp
-
 
 
     fun tableCellStyle(

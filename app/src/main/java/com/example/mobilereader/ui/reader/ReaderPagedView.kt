@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -46,16 +47,23 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -68,9 +76,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,6 +138,7 @@ internal fun PagedReader(
     seekPosition: ReaderReturnLocation.Main?,
     onSeekPositionConsumed: () -> Unit,
     onToggleChrome: () -> Unit,
+    onBookFinished: () -> Unit,
     brightnessHandlers: BrightnessHandlers,
     turnController: VolumeTurnController,
     footnotes: FootnoteHandler?,
@@ -136,7 +147,7 @@ internal fun PagedReader(
     selection: SelectionController,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
-    val liveBook by viewModel.book.collectAsStateWithLifecycle()
+    val currentOnBookFinished = rememberUpdatedState(onBookFinished)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -148,17 +159,27 @@ internal fun PagedReader(
     val uiLayoutIsRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val footerStyle = MaterialTheme.typography.labelSmall
+    val footerTextPadding = 10.dp
+    val footerLineHeight = with(density) { footerStyle.lineHeight.toDp() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val stableInsets = WindowInsets.systemBarsIgnoringVisibility.asPaddingValues()
         val topPadding = stableInsets.calculateTopPadding() + 16.dp
-        val bottomPadding = stableInsets.calculateBottomPadding() + 40.dp
+        val bottomInset = stableInsets.calculateBottomPadding()
+        val footerHeight = if (settings.showPageCount) {
+            maxOf(40.dp, footerLineHeight + footerTextPadding * 2)
+        } else {
+            40.dp
+        }
+        val bottomPadding = bottomInset + footerHeight
 
         val contentWidthPx = with(density) {
             ReaderMetrics.contentWidth(maxWidth, settings.pageMargins).roundToPx()
         }
         val contentHeightPx = with(density) {
-            (maxHeight - topPadding - bottomPadding).roundToPx()
+            (constraints.maxHeight - topPadding.roundToPx() - bottomPadding.roundToPx())
+                .coerceAtLeast(1)
         }
 
         val spec = remember(
@@ -198,9 +219,6 @@ internal fun PagedReader(
         val holder by viewModel.pagination.collectAsStateWithLifecycle()
         val current = holder
         if (current == null || current.pages.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
-            }
             return@BoxWithConstraints
         }
 
@@ -217,17 +235,18 @@ internal fun PagedReader(
             val pages = current.pages
             val realPageCount = pages.size
 
-            val initialPage = pages.indexOfLast { page ->
-                page.firstItemIndex < viewModel.currentFlatIndex ||
-                    (
-                        page.firstItemIndex == viewModel.currentFlatIndex &&
-                            page.firstCharOffset <= viewModel.currentCharOffset
-                        )
-            }.coerceAtLeast(0)
+            val initialPage = remember(current.key, current.partial) {
+                pages.indexOfLast { page ->
+                    page.firstItemIndex < viewModel.currentFlatIndex ||
+                        (
+                            page.firstItemIndex == viewModel.currentFlatIndex &&
+                                page.firstCharOffset <= viewModel.currentCharOffset
+                            )
+                }.coerceAtLeast(0)
+            }
 
-            val extraPages = if (current.partial) 0 else 1
             val pagerState = rememberPagerState(initialPage = initialPage) {
-                realPageCount + extraPages
+                realPageCount
             }
             val pageTurnAnimationEnabled = rememberUpdatedState(settings.pageTurnAnimationEnabled)
 
@@ -237,6 +256,26 @@ internal fun PagedReader(
                 } else {
                     pagerState.scrollToPage(targetPage)
                 }
+            }
+
+            fun finishBook() {
+                viewModel.markFinished()
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                currentOnBookFinished.value()
+            }
+
+            suspend fun stepPage(delta: Int) {
+                if (ReaderNavigationPolicy.isPastLastBookPage(
+                        currentPage = pagerState.currentPage,
+                        delta = delta,
+                        pageCount = realPageCount,
+                        partialPagination = current.partial,
+                    )
+                ) {
+                    finishBook()
+                    return
+                }
+                turnPage((pagerState.currentPage + delta).coerceIn(0, (realPageCount - 1).coerceAtLeast(0)))
             }
 
             LaunchedEffect(settings.pageTurnAnimationEnabled, pagerState) {
@@ -264,26 +303,28 @@ internal fun PagedReader(
                         .coerceIn(0f, (realPageCount - 1).coerceAtLeast(0).toFloat())
                 }.collect { livePagePosition.value = it }
             }
-            LaunchedEffect(pagerState, current.partial) {
-                if (current.partial) {
-                    snapshotFlow { pagerState.currentPage }
-                        .drop(1)
-                        .collect { page ->
-                            pages.getOrNull(page)?.let {
-                                viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
-                            }
+            LaunchedEffect(pagerState, current.key, current.partial) {
+                snapshotFlow { pagerState.currentPage }
+                    .drop(1)
+                    .collect { page ->
+                        pages.getOrNull(page)?.let {
+                            viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
                         }
+                    }
+            }
+            DisposableEffect(pagerState, current.key, current.partial) {
+                onDispose {
+                    val page = pagerState.currentPage
+                    if (page != initialPage) {
+                        pages.getOrNull(page)?.let {
+                            viewModel.observeVisiblePosition(it.firstItemIndex, it.firstCharOffset)
+                        }
+                    }
                 }
             }
             LaunchedEffect(pagerState) {
                 var firstSettle = true
                 snapshotFlow { pagerState.settledPage }.collect { settled ->
-                    if (settled >= realPageCount) {
-                        pagePosition.value = (realPageCount - 1) to realPageCount
-                        viewModel.markFinished()
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        return@collect
-                    }
                     if (current.partial) {
                         val flat = pages[settled].firstItemIndex
                         displayedIndex.intValue = flat
@@ -306,6 +347,9 @@ internal fun PagedReader(
                     )
                     firstSettle = false
                     if (!preserveAnchor) viewModel.saveProgress(flatIndex, pages[settled].firstCharOffset)
+                    if (ReaderNavigationPolicy.isLastBookPage(settled, realPageCount, current.partial)) {
+                        viewModel.markFinished()
+                    }
                 }
             }
 
@@ -375,11 +419,7 @@ internal fun PagedReader(
             }
             LaunchedEffect(pagerState, turnController) {
                 turnController.collectTurns { forward ->
-                    val delta = if (forward) 1 else -1
-                    turnPage(
-                        (pagerState.currentPage + delta)
-                            .coerceIn(0, realPageCount + extraPages - 1),
-                    )
+                    stepPage(if (forward) 1 else -1)
                 }
             }
 
@@ -407,6 +447,62 @@ internal fun PagedReader(
                 }
             }
 
+            val endSwipeDragThresholdPx = with(density) { 48.dp.toPx() }
+            val endSwipeFlingThresholdPx = with(density) { 24.dp.toPx() }
+            val forwardSwipeSign = ReaderProgression.forwardSwipeSign(ready.pageProgression)
+            val endOfBookSwipeConnection = remember(
+                pagerState,
+                realPageCount,
+                current.partial,
+                forwardSwipeSign,
+                endSwipeDragThresholdPx,
+                endSwipeFlingThresholdPx,
+            ) {
+                var overscrollPx = 0f
+                var triggeredInGesture = false
+
+                fun isSettledOnLastPage(): Boolean =
+                    ReaderNavigationPolicy.isLastBookPage(
+                        pageIndex = pagerState.settledPage,
+                        pageCount = realPageCount,
+                        partialPagination = current.partial,
+                    ) && pagerState.currentPage == realPageCount - 1
+
+                object : NestedScrollConnection {
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource,
+                    ): Offset {
+                        if (source != NestedScrollSource.UserInput || !isSettledOnLastPage()) {
+                            overscrollPx = 0f
+                            return Offset.Zero
+                        }
+                        val forwardDelta = available.x * forwardSwipeSign
+                        if (forwardDelta > 0f) {
+                            overscrollPx += forwardDelta
+                            if (!triggeredInGesture && overscrollPx >= endSwipeDragThresholdPx) {
+                                triggeredInGesture = true
+                                overscrollPx = 0f
+                                finishBook()
+                            }
+                        } else if (available.x != 0f) {
+                            overscrollPx = 0f
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                        if (!triggeredInGesture && isSettledOnLastPage() && overscrollPx >= endSwipeFlingThresholdPx) {
+                            finishBook()
+                        }
+                        overscrollPx = 0f
+                        triggeredInGesture = false
+                        return Velocity.Zero
+                    }
+                }
+            }
+
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
@@ -421,6 +517,7 @@ internal fun PagedReader(
                 ),
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(endOfBookSwipeConnection)
                     .readerGestures(
                         onTapLeft = {
                             scope.launch {
@@ -428,10 +525,7 @@ internal fun PagedReader(
                                     leftEdge = true,
                                     progression = ready.pageProgression,
                                 )
-                                turnPage(
-                                    (pagerState.currentPage + delta)
-                                        .coerceIn(0, realPageCount + extraPages - 1),
-                                )
+                                stepPage(delta)
                             }
                         },
                         onTapRight = {
@@ -440,10 +534,7 @@ internal fun PagedReader(
                                     leftEdge = false,
                                     progression = ready.pageProgression,
                                 )
-                                turnPage(
-                                    (pagerState.currentPage + delta)
-                                        .coerceIn(0, realPageCount + extraPages - 1),
-                                )
+                                stepPage(delta)
                             }
                         },
                         onTapCenter = onToggleChrome,
@@ -452,31 +543,21 @@ internal fun PagedReader(
                         brightnessHandlers = brightnessHandlers,
                     ),
             ) { pageIndex ->
-                if (pageIndex < realPageCount) {
-                    PageView(
-                        page = pages[pageIndex],
-                        settings = renderSettings,
-                        appSettings = appSettings,
-                        colors = colors,
-                        topPadding = topPadding,
-                        bottomPadding = bottomPadding,
-                        contentWidth = ReaderMetrics.contentWidth(maxWidth, renderSettings.pageMargins),
-                        bookFonts = ready.bookFonts,
-                        language = ready.language,
-                        bookId = ready.book.id,
-                        footnotes = footnotes,
-                        searchHighlight = searchHighlight,
-                        highlights = highlights,
-                    )
-                } else {
-                    CompletionPage(
-                        book = liveBook,
-                        colors = colors,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = topPadding),
-                    )
-                }
+                PageView(
+                    page = pages[pageIndex],
+                    settings = renderSettings,
+                    appSettings = appSettings,
+                    colors = colors,
+                    topPadding = topPadding,
+                    bottomPadding = bottomPadding,
+                    contentWidth = ReaderMetrics.contentWidth(maxWidth, renderSettings.pageMargins),
+                    bookFonts = ready.bookFonts,
+                    language = ready.language,
+                    bookId = ready.book.id,
+                    footnotes = footnotes,
+                    searchHighlight = searchHighlight,
+                    highlights = highlights,
+                )
             }
 
             val shownPage = pagerState.currentPage
@@ -491,14 +572,27 @@ internal fun PagedReader(
                 } else {
                     stringResource(R.string.reader_page_of, shownPage + 1, realPageCount)
                 }
-                Text(
-                    text = footerText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.secondaryText,
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = stableInsets.calculateBottomPadding() + 10.dp),
-                )
+                        .fillMaxWidth()
+                        .height(bottomPadding)
+                        .background(colors.background),
+                ) {
+                    Text(
+                        text = footerText,
+                        style = footerStyle,
+                        color = colors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = bottomInset + footerTextPadding,
+                        ),
+                    )
+                }
             }
         }
 
@@ -535,11 +629,12 @@ private fun PageView(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = topPadding, bottom = bottomPadding)
+            .clipToBounds()
             .then(
                 if (allowsVerticalScroll) {
                     Modifier.verticalScroll(overflowScroll)
                 } else {
-                    Modifier.clipToBounds()
+                    Modifier
                 },
             ),
     ) {
@@ -741,7 +836,10 @@ internal fun BrightnessOverlay(
                 val locale = LocalConfiguration.current.locales[0]
                 val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
                 Text(
-                    text = percentFormat.format(brightnessPosition(brightness ?: 0f)),
+                    text = percentFormat.format(brightnessPosition(brightness ?: 0f))
+                        .replace("\u00A0%", "%")
+                        .replace("\u202F%", "%")
+                        .replace(" %", "%"),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -847,7 +945,7 @@ internal fun RenderPart(
                             )
                             .width(textWidth)
                             .readerHighlights(fragment, highlights),
-                        inlineContent = inlineImageContent(
+                        inlineContent = rememberInlineImageContent(
                             text = bidiText.display,
                             availableWidthPx = textWidthPx,
                             fontSizePx = with(density) { textStyle.fontSize.toPx() },
@@ -863,11 +961,23 @@ internal fun RenderPart(
                     val imageSize = if (imageWidthPx != null && imageHeightPx != null) {
                         FlowImageSize(imageWidthPx, imageHeightPx)
                     } else {
+                        val probedAspectRatio by produceState<Float?>(
+                            initialValue = cachedImageAspectRatio(element.path),
+                            element.path,
+                        ) {
+                            if (value == null) {
+                                value = withContext(Dispatchers.IO) {
+                                    imageAspectRatio(element.path)
+                                }
+                            }
+                        }
                         flowImageSizePx(
                             element = element,
                             contentWidthPx = contentWidthPx,
                             fontSizePx = with(density) { fontSize.sp.toPx() },
                             maxHeightPx = maximumHeightPx,
+                            probeIfMissing = false,
+                            aspectRatioOverride = probedAspectRatio,
                         )
                     }
                     Box(
@@ -914,27 +1024,35 @@ internal fun RenderPart(
                 )
 
                 is ContentElement.Table -> {
-                    val tableMeasurer = rememberTextMeasurer(cacheSize = 0)
-                    val layout = tableLayout ?: remember(
-                        element,
-                        contentWidthPx,
-                        density.density,
-                        density.fontScale,
-                        settings,
-                        fontSize,
-                        language,
-                        bookFonts,
-                    ) {
-                        measureTableLayout(
+                    val layout = if (tableLayout != null) {
+                        tableLayout
+                    } else {
+                        val tableMeasurer = rememberTextMeasurer(cacheSize = 0)
+                        val measured by produceState<TableLayout?>(
+                            initialValue = null,
                             element,
-                            tableMeasurer,
-                            density,
+                            contentWidthPx,
+                            density.density,
+                            density.fontScale,
                             settings,
                             fontSize,
-                            contentWidthPx,
                             language,
                             bookFonts,
-                        )
+                        ) {
+                            value = withContext(Dispatchers.Default) {
+                                measureTableLayout(
+                                    element,
+                                    tableMeasurer,
+                                    density,
+                                    settings,
+                                    fontSize,
+                                    contentWidthPx,
+                                    language,
+                                    bookFonts,
+                                )
+                            }
+                        }
+                        measured ?: return@Box
                     }
                     TableBlock(
                         table = element,

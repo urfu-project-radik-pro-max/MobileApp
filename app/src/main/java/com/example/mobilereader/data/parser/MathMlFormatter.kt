@@ -1,7 +1,6 @@
 package com.example.mobilereader.data.parser
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -26,11 +25,6 @@ internal class MathMlFormatter(
     init {
         require(maxDepth > 0)
     }
-
-
-    fun format(math: Element): AnnotatedString = InlineTextBuilder().also {
-        append(math, it)
-    }.build()
 
 
     fun append(
@@ -274,7 +268,7 @@ internal class MathMlFormatter(
 
     private fun appendSquareRoot(element: Element, out: InlineTextBuilder, depth: Int) {
         out.text(SQUARE_ROOT)
-        appendGroupedChildren(element, out, depth, forceForMany = true)
+        appendGroupedChildren(element, out, depth)
     }
 
     private fun appendIndexedRoot(element: Element, out: InlineTextBuilder, depth: Int) {
@@ -308,11 +302,11 @@ internal class MathMlFormatter(
     }
 
     private fun appendEnclosure(element: Element, out: InlineTextBuilder, depth: Int) {
-        val notation = element.attr("notation").lowercase().split(Regex("\\s+")).toSet()
+        val notation = element.attr("notation").lowercase().split(WHITESPACE_REGEX).toSet()
         when {
             "radical" in notation -> {
                 out.text(SQUARE_ROOT)
-                appendGroupedChildren(element, out, depth, forceForMany = true)
+                appendGroupedChildren(element, out, depth)
             }
 
             notation.any { it in BOX_NOTATIONS } -> {
@@ -393,10 +387,9 @@ internal class MathMlFormatter(
         element: Element,
         out: InlineTextBuilder,
         depth: Int,
-        forceForMany: Boolean,
     ) {
         val children = element.children().filterNot { it.mathName() in ANNOTATION_TAGS }
-        val grouped = forceForMany && (children.size > 1 || children.any(::needsGrouping))
+        val grouped = children.size > 1 || children.any(::needsGrouping)
         if (grouped) out.text("(")
         children.forEach { appendElement(it, out, depth + 1) }
         if (grouped) out.text(")")
@@ -532,10 +525,12 @@ internal class MathMlFormatter(
             style = style.copy(fontSize = TextUnit(scale, TextUnitType.Em))
             any = true
         }
-        parseColor(element.attr("mathcolor").ifBlank { element.attr("color") })?.let { color ->
-            style = style.copy(color = color)
-            any = true
-        }
+        CssColor.parse(element.attr("mathcolor").ifBlank { element.attr("color") })
+            ?.let(::Color)
+            ?.let { color ->
+                style = style.copy(color = color)
+                any = true
+            }
         return style.takeIf { any }
     }
 
@@ -561,26 +556,6 @@ internal class MathMlFormatter(
             else -> null
         }
         return scale?.takeIf(Float::isFinite)?.coerceIn(0.5f, 2.5f)
-    }
-
-    private fun parseColor(raw: String): Color? {
-        val value = raw.trim().lowercase()
-        if (value.isEmpty()) return null
-        NAMED_COLORS[value]?.let { return it }
-        if (!value.startsWith('#')) return null
-        return runCatching {
-            when (value.length) {
-                4 -> {
-                    val r = "${value[1]}${value[1]}".toInt(16)
-                    val g = "${value[2]}${value[2]}".toInt(16)
-                    val b = "${value[3]}${value[3]}".toInt(16)
-                    Color(r, g, b)
-                }
-
-                7 -> Color(value.drop(1).toLong(16).toInt() or 0xFF000000.toInt())
-                else -> null
-            }
-        }.getOrNull()
     }
 
     private fun Element.mathName(): String = normalName().substringAfterLast(':').lowercase()
@@ -639,18 +614,6 @@ internal class MathMlFormatter(
         )
         val PADDED_OPERATOR_CHARS = setOf('=', '<', '>', '+', '−', '±', '×', '÷')
         val SPACE_NUMBER_REGEX = Regex("""^[+-]?(?:\d+(?:\.\d+)?|\.\d+)""")
-
-        val NAMED_COLORS = mapOf(
-            "black" to Color.Black,
-            "white" to Color.White,
-            "red" to Color.Red,
-            "blue" to Color.Blue,
-            "green" to Color.Green,
-            "gray" to Color.Gray,
-            "grey" to Color.Gray,
-            "yellow" to Color.Yellow,
-            "cyan" to Color.Cyan,
-            "magenta" to Color.Magenta,
-        )
+        val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

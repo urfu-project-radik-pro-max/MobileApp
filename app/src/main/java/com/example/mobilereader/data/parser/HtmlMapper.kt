@@ -43,6 +43,9 @@ class HtmlMapper(
     private val maxStructureDepth: Int = DEFAULT_HTML_STRUCTURE_DEPTH,
 
     private val expansionBudget: HtmlExpansionBudget = HtmlExpansionBudget(),
+    private val maxSvgEmbeddedImageBytes: Long = ReaderResourceLimits.DEFAULT.maxSvgEmbeddedImageBytes,
+    private val maxSvgEmbeddedTotalBytes: Long = ReaderResourceLimits.DEFAULT.maxSvgEmbeddedTotalBytes,
+    private val maxInlineSvgChars: Int = ReaderResourceLimits.DEFAULT.maxInlineSvgChars,
 ) {
 
     init {
@@ -167,26 +170,39 @@ class HtmlMapper(
 
 
     private fun isSemanticNoteContainer(node: Element): Boolean {
-        val ownTokens = buildString {
-            append(node.attr("epub:type"))
-            append(' ')
-            append(node.attr("role"))
-            append(' ')
-            append(node.attr("type"))
-            append(' ')
-            append(node.className())
-        }.lowercase().split(Regex("[^a-z0-9_-]+"))
-        if (node.normalName() in NOTE_ITEM_TAGS && ownTokens.any(::isNoteContainerToken)) {
-            return true
+        val ownEpubType = node.attr("epub:type")
+        val ownRole = node.attr("role")
+        val ownType = node.attr("type")
+        val ownClass = node.className()
+        if (node.normalName() in NOTE_ITEM_TAGS &&
+            (ownEpubType.isNotBlank() || ownRole.isNotBlank() || ownType.isNotBlank() || ownClass.isNotBlank())
+        ) {
+            val ownTokens = buildString {
+                append(ownEpubType)
+                append(' ')
+                append(ownRole)
+                append(' ')
+                append(ownType)
+                append(' ')
+                append(ownClass)
+            }.lowercase().split(NOTE_TOKEN_SEPARATOR)
+            if (ownTokens.any(::isNoteContainerToken)) {
+                return true
+            }
         }
         if (node.normalName() == "note" || node.normalName() == "prodnote") return true
 
-
         if (node.attr("id").isEmpty() || node.normalName() !in NOTE_ITEM_TAGS) return false
         return node.parents().take(3).any { ancestor ->
-            val tokens = "${ancestor.attr("epub:type")} ${ancestor.attr("role")} " +
-                    "${ancestor.attr("type")} ${ancestor.className()}"
-            tokens.lowercase().split(Regex("[^a-z0-9_-]+")).any(::isNoteCollectionToken)
+            val epubType = ancestor.attr("epub:type")
+            val role = ancestor.attr("role")
+            val type = ancestor.attr("type")
+            val className = ancestor.className()
+            if (epubType.isBlank() && role.isBlank() && type.isBlank() && className.isBlank()) {
+                return@any false
+            }
+            val tokens = "$epubType $role $type $className"
+            tokens.lowercase().split(NOTE_TOKEN_SEPARATOR).any(::isNoteCollectionToken)
         }
     }
 
@@ -342,15 +358,9 @@ class HtmlMapper(
                 emitGeneratedParagraph(node, after = true, quote)
             }
 
-            "img" -> {
+            "img", "image" -> {
                 flushPending(quote)
-                emitImage(node.attr("src"), node)
-            }
-
-            "image" -> {
-
-                flushPending(quote)
-                emitImage(node.attr("xlink:href").ifEmpty { node.attr("href") }, node)
+                emitImageContent(mediaRef(node).orEmpty(), node)
             }
 
             "svg" -> {
@@ -405,7 +415,7 @@ class HtmlMapper(
         return tag in FLOW_BOUNDARY_TAGS ||
                 (isMathElement(element) && isDisplayMath(element)) ||
                 element.selectFirst(BLOCK_PROBE) != null ||
-                css?.computed(element)?.display in setOf("block", "list-item", "table")
+                css?.computed(element)?.display in BLOCK_DISPLAY_VALUES
     }
 
     private fun flushPending(quote: Boolean) {
@@ -474,7 +484,7 @@ class HtmlMapper(
             val tag = child.normalName()
             if (tag in NESTED_LIST_TAGS) continue
             if (tag in LIST_ITEM_BLOCK_TAGS ||
-                css?.computed(child)?.display in setOf("block", "list-item", "table") ||
+                css?.computed(child)?.display in BLOCK_DISPLAY_VALUES ||
                 hasBlockDescendantExcludingNestedLists(child)
             ) {
                 return true
@@ -625,7 +635,7 @@ class HtmlMapper(
     }
 
     private fun emitMathBlock(element: Element, quote: Boolean) {
-        registerMathAnchors(element)
+        registerSubtreeAnchors(element)
         val builder = InlineTextBuilder()
 
 
@@ -691,7 +701,7 @@ class HtmlMapper(
     private fun emitMediaFallback(node: Element, quote: Boolean, depth: Int) {
         val poster = node.attr("poster")
         if (poster.isNotEmpty() && resolveImage(poster) != null) {
-            emitImage(poster)
+            emitImageContent(poster)
             return
         }
         if (node.selectFirst(BLOCK_PROBE) != null || node.text().isNotBlank()) {
@@ -738,7 +748,6 @@ class HtmlMapper(
             val cellElements = rowElement.children()
                 .filter { it.normalName() == "td" || it.normalName() == "th" }
             if (cellElements.isEmpty()) continue
-            val inHead = rowElement.parents().any { it.normalName() == "thead" }
             val cells = cellElements.map { cellElement ->
                 val builder = InlineTextBuilder()
                 appendCellContent(cellElement, builder)
@@ -752,7 +761,7 @@ class HtmlMapper(
                     block = tableCellBlockStyle(cellElement, table),
                 )
             }
-            rows += TableRow(cells, isHeader = inHead || cells.all { it.header })
+            rows += TableRow(cells)
         }
 
         val columnCount = rows.maxOfOrNull { row -> row.cells.sumOf { it.colSpan } } ?: 0
@@ -973,11 +982,7 @@ class HtmlMapper(
         }
     }
 
-    private fun emitImage(src: String, node: Element? = null) {
-        emitImageContent(src, node)
-    }
-
-    private fun emitImageContent(src: String, node: Element?) {
+    private fun emitImageContent(src: String, node: Element? = null) {
         val alt = node?.let(::imageAlt)
         if (src.isEmpty()) {
             emitMissingImageAlt(alt)
@@ -1052,14 +1057,23 @@ class HtmlMapper(
         if (svg.attr("xmlns").isEmpty()) {
             svg.attr("xmlns", "http://www.w3.org/2000/svg")
         }
+        var embeddedTotal = 0L
         for (image in svg.select("image")) {
+            val remaining = maxSvgEmbeddedTotalBytes - embeddedTotal
+            val allowed = minOf(maxSvgEmbeddedImageBytes, remaining)
+            if (allowed <= 0L) break
             val attr = if (image.hasAttr("xlink:href")) "xlink:href" else "href"
             val ref = image.attr(attr)
             if (ref.isEmpty() || ref.startsWith("data:", ignoreCase = true)) continue
             val path = resolveImage(ref) ?: continue
             val file = File(path)
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+            val fileLength = file.length()
+            if (fileLength !in 1L..allowed) continue
+            val bytes = runCatching {
+                file.inputStream().use { it.readBytesBounded(allowed, "SVG embedded image") }
+            }.getOrNull() ?: continue
             if (bytes.isEmpty()) continue
+            embeddedTotal += bytes.size
             image.attr(
                 attr,
                 "data:${imageMime(file.name, bytes)};base64,${
@@ -1067,14 +1081,16 @@ class HtmlMapper(
                 }"
             )
         }
-        return resolveInlineSvg(svg.outerHtml())
+        val markup = svg.outerHtml()
+        if (markup.length > maxInlineSvgChars) return null
+        return resolveInlineSvg(markup)
     }
 
     private fun imageMime(name: String, bytes: ByteArray): String {
         val lower = name.lowercase()
+        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.ISO_8859_1)
         return when {
-            lower.endsWith(".svg") || bytes.take(256).toByteArray()
-                .decodeToString().contains("<svg", ignoreCase = true) -> "image/svg+xml"
+            lower.endsWith(".svg") || head.contains("<svg", ignoreCase = true) -> "image/svg+xml"
 
             lower.endsWith(".gif") || bytes.size >= 3 &&
                     bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
@@ -1257,7 +1273,7 @@ class HtmlMapper(
                     val src = mediaRef(element).orEmpty()
                     val path = if (src.isNotEmpty()) resolveImage(src) else null
                     if (!hasText || isBlockLikeMedia(element) || (path != null && path !in inlineRefs)) {
-                        emitImage(src, element)
+                        emitImageContent(src, element)
                     }
                     return
                 }
@@ -1341,7 +1357,7 @@ class HtmlMapper(
                     }
                     if (css?.computed(node)?.hidden == true) return
                     if (isMathElement(node)) {
-                        registerMathAnchors(node)
+                        registerSubtreeAnchors(node)
                         mathFormatter.append(node, out)
                         return
                     }
@@ -1350,11 +1366,7 @@ class HtmlMapper(
                         "wbr" -> out.wordBreakOpportunity()
                         "img", "image" -> {
                             if (allowBlockMediaInline || !isBlockLikeMedia(node)) {
-                                val src = if (node.normalName() == "img") {
-                                    node.attr("src")
-                                } else {
-                                    node.attr("xlink:href").ifEmpty { node.attr("href") }
-                                }
+                                val src = mediaRef(node).orEmpty()
                                 val path = resolveImage(src)
                                 if (path != null) {
                                     val image = imageElement(path, node, imageAlt(node))
@@ -1625,26 +1637,9 @@ class HtmlMapper(
         }
         var result = 0
         for (index in layers.lastIndex downTo 0) {
-            result = compositeArgb(layers[index], result)
+            result = CssColor.compositeArgb(layers[index], result)
         }
         return result.takeIf { (it ushr 24) != 0 }
-    }
-
-    private fun compositeArgb(foreground: Int, background: Int): Int {
-        val fa = (foreground ushr 24) and 0xFF
-        if (fa == 0) return background
-        if (fa == 0xFF) return foreground
-        val ba = (background ushr 24) and 0xFF
-        val outA = fa + (ba * (255 - fa) + 127) / 255
-        if (outA == 0) return 0
-        fun channel(shift: Int): Int {
-            val fc = (foreground ushr shift) and 0xFF
-            val bc = (background ushr shift) and 0xFF
-            val premul = fc * fa + (bc * ba * (255 - fa) + 127) / 255
-            return (premul + outA / 2) / outA
-        }
-        return (outA shl 24) or (channel(16) shl 16) or
-                (channel(8) shl 8) or channel(0)
     }
 
     private fun mergeSpanStyles(first: SpanStyle?, second: SpanStyle?): SpanStyle? = when {
@@ -1691,7 +1686,7 @@ class HtmlMapper(
         val direction = when {
 
 
-            rawDir in setOf("ltr", "rtl", "auto") -> computed?.direction ?: rawDir
+            rawDir in DIR_VALUES -> computed?.direction ?: rawDir
 
 
             element.normalName() == "bdi" -> computed?.direction
@@ -1765,9 +1760,9 @@ class HtmlMapper(
 
     private fun isNoteReference(link: Element, key: String): Boolean {
         if ('#' !in key) return false
-        val epubTypes = link.attr("epub:type").split(Regex("\\s+"))
+        val epubTypes = link.attr("epub:type").split(WHITESPACE_REGEX)
         if (epubTypes.any { it.equals("noteref", ignoreCase = true) }) return true
-        if (link.attr("role").split(Regex("\\s+")).any {
+        if (link.attr("role").split(WHITESPACE_REGEX).any {
                 it.equals("doc-noteref", ignoreCase = true)
             }
         ) {
@@ -1806,10 +1801,6 @@ class HtmlMapper(
             property.equals("display", ignoreCase = true) &&
                     value.substringBefore('!').trim().equals("block", ignoreCase = true)
         }
-    }
-
-    private fun registerMathAnchors(element: Element) {
-        registerSubtreeAnchors(element)
     }
 
     private fun quoteMarksFor(element: Element): Pair<String, String> {
@@ -1864,6 +1855,7 @@ class HtmlMapper(
         )
         val CELL_BLOCK_TAGS = setOf("p", "div")
         val NOTE_HINT = Regex("(?:^|[-_\\s])(footnote|endnote|noteref|note)(?:$|[-_\\s])")
+        val NOTE_TOKEN_SEPARATOR = Regex("[^a-z0-9_-]+")
         val NOTE_ITEM_TAGS = setOf("li", "p", "div", "section", "aside", "note", "prodnote")
         val NOTE_CONTAINER_TOKENS = setOf(
             "footnote", "endnote", "rearnote", "doc-footnote", "doc-endnote",
@@ -1872,6 +1864,9 @@ class HtmlMapper(
             "footnotes", "endnotes", "rearnotes", "notes", "doc-endnotes",
         )
         val SAFE_EXTERNAL_SCHEMES = setOf("http", "https", "mailto", "tel")
+        val BLOCK_DISPLAY_VALUES = setOf("block", "list-item", "table")
+        val DIR_VALUES = setOf("ltr", "rtl", "auto")
+        val WHITESPACE_REGEX = Regex("\\s+")
 
 
         const val AUDIO_PLACEHOLDER = "♪ Audio is not supported"

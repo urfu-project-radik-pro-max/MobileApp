@@ -14,5 +14,7 @@ private val invertMatrix = ColorMatrix(
 )
 
 
+private val invertColorFilter = ColorFilter.colorMatrix(invertMatrix)
+
 internal fun imageColorFilter(invert: Boolean): ColorFilter? =
-    if (invert) ColorFilter.colorMatrix(invertMatrix) else null
+    if (invert) invertColorFilter else null
