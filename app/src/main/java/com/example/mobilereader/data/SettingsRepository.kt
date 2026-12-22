@@ -96,7 +96,7 @@ data class AppSettings(
 )
 
 private val defaultTranslationServerAddress = if (BuildConfig.DEBUG) {
-    "http://192.168.1.46:8000/api/contextual-translation"
+    "http://192.168.2.100:8000/api/contextual-translation"
 } else {
     ""
 }

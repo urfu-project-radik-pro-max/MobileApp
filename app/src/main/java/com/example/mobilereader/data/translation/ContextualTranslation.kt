@@ -2,14 +2,16 @@ package com.example.mobilereader.data.translation
 
 import com.example.mobilereader.data.parser.ResourceLimitException
 import com.example.mobilereader.data.parser.readBytesBounded
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 
 @Serializable
 data class ContextualTranslationRequest(
@@ -54,10 +56,9 @@ class ContextualTranslationException(
 class ContextualTranslationGateway(
     private val allowUnencryptedConnection: Boolean,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     private companion object {
         const val MAX_RESPONSE_BYTES = 256L * 1024L
+        val json = Json { ignoreUnknownKeys = true }
     }
 
     suspend fun translate(
@@ -70,11 +71,11 @@ class ContextualTranslationGateway(
 
         return withContext(Dispatchers.IO) {
             val address = try {
-                URL(serverAddress.trim())
-            } catch (error: Exception) {
+                URI(serverAddress.trim()).toURL()
+            } catch (_: Exception) {
                 throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
             }
-            if (address.protocol != "https" && address.protocol != "http") {
+            if ((address.protocol != "https" && address.protocol != "http") || address.host.isNullOrBlank()) {
                 throw ContextualTranslationException(ContextualTranslationProblem.INVALID_SERVER_ADDRESS)
             }
             if (address.protocol == "http" && !allowUnencryptedConnection) {
@@ -82,8 +83,11 @@ class ContextualTranslationGateway(
             }
             val connection = try {
                 address.openConnection() as HttpURLConnection
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 throw ContextualTranslationException(ContextualTranslationProblem.NETWORK)
+            }
+            val cancellationHandle = coroutineContext.job.invokeOnCompletion {
+                if (it is CancellationException) connection.disconnect()
             }
             try {
                 connection.requestMethod = "POST"
@@ -116,7 +120,7 @@ class ContextualTranslationGateway(
                 val responseBody = responseBytes.toString(Charsets.UTF_8)
                 val response = try {
                     json.decodeFromString<ContextualTranslationResponse>(responseBody)
-                } catch (error: Exception) {
+                } catch (_: Exception) {
                     throw ContextualTranslationException(ContextualTranslationProblem.INVALID_RESPONSE)
                 }
                 if (response.translation.isBlank() && response.explanation.isBlank()) {
@@ -127,9 +131,11 @@ class ContextualTranslationGateway(
                 throw error
             } catch (error: ContextualTranslationException) {
                 throw error
-            } catch (error: Exception) {
+            } catch (_: Exception) {
+                coroutineContext.ensureActive()
                 throw ContextualTranslationException(ContextualTranslationProblem.NETWORK)
             } finally {
+                cancellationHandle.dispose()
                 connection.disconnect()
             }
         }

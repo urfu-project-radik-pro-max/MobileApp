@@ -36,9 +36,29 @@ internal object CssColor {
         }
     }
 
+    internal fun compositeArgb(foreground: Int, background: Int): Int {
+        val fa = (foreground ushr 24) and 0xFF
+        if (fa == 0) return background
+        if (fa == 0xFF) return foreground
+        val ba = (background ushr 24) and 0xFF
+        val outA = fa + (ba * (255 - fa) + 127) / 255
+        if (outA == 0) return 0
+        fun channel(shift: Int): Int {
+            val fc = (foreground ushr shift) and 0xFF
+            val bc = (background ushr shift) and 0xFF
+            val premul = fc * fa + (bc * ba * (255 - fa) + 127) / 255
+            return (premul + outA / 2) / outA
+        }
+        return (outA shl 24) or (channel(16) shl 16) or
+            (channel(8) shl 8) or channel(0)
+    }
+
     private fun parseHex(value: String): Int? {
         val digits = value.drop(1)
-        if (digits.length !in setOf(3, 4, 6, 8)) return null
+        when (digits.length) {
+            3, 4, 6, 8 -> Unit
+            else -> return null
+        }
         val nibbles = IntArray(digits.length)
         for (index in digits.indices) {
             nibbles[index] = digits[index].digitToIntOrNull(16) ?: return null
@@ -78,7 +98,7 @@ internal object CssColor {
     }
 
     private fun parseRgb(arguments: String): Int? {
-        val components = parseFunctionalComponents(arguments, channelCount = 3) ?: return null
+        val components = parseFunctionalComponents(arguments) ?: return null
         val channels = components.channels
         val percentageChannels = channels.map { it.isPercentage() }
 
@@ -100,7 +120,7 @@ internal object CssColor {
     }
 
     private fun parseHsl(arguments: String): Int? {
-        val components = parseFunctionalComponents(arguments, channelCount = 3) ?: return null
+        val components = parseFunctionalComponents(arguments) ?: return null
         val hue = parseHue(components.channels[0]) ?: return null
         val saturation = parseHslChannel(
             component = components.channels[1],
@@ -136,20 +156,17 @@ internal object CssColor {
         )
     }
 
-    private fun parseFunctionalComponents(
-        arguments: String,
-        channelCount: Int,
-    ): FunctionalComponents? {
+    private fun parseFunctionalComponents(arguments: String): FunctionalComponents? {
         if (',' in arguments) {
 
             if ('/' in arguments) return null
             val parts = arguments.split(',').map(String::trim)
-            if (parts.size !in channelCount..(channelCount + 1) || parts.any(String::isEmpty)) {
+            if (parts.size !in 3..4 || parts.any(String::isEmpty)) {
                 return null
             }
             return FunctionalComponents(
-                channels = parts.take(channelCount),
-                alpha = parts.getOrNull(channelCount),
+                channels = parts.take(3),
+                alpha = parts.getOrNull(3),
                 legacyCommaSyntax = true,
             )
         }
@@ -159,7 +176,7 @@ internal object CssColor {
         val channelText = if (slash >= 0) arguments.substring(0, slash) else arguments
         val alphaText = if (slash >= 0) arguments.substring(slash + 1) else null
         val channels = channelText.cssTokens()
-        if (channels.size != channelCount) return null
+        if (channels.size != 3) return null
         val alpha =
             alphaText?.cssTokens()?.singleOrNull() ?: if (alphaText != null) return null else null
         return FunctionalComponents(

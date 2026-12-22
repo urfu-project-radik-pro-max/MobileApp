@@ -21,6 +21,18 @@ class ContextualTranslationGatewayTest {
     }
 
     @Test
+    fun blankHostServerAddressIsRejected() {
+        val error = assertThrows(ContextualTranslationException::class.java) {
+            runBlocking {
+                ContextualTranslationGateway(allowUnencryptedConnection = true)
+                    .translate(request(), serverAddress = "https:///translate")
+            }
+        }
+
+        assertEquals(ContextualTranslationProblem.INVALID_SERVER_ADDRESS, error.problem)
+    }
+
+    @Test
     fun sendsContextAndReadsStructuredResponse() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var receivedBody = ""

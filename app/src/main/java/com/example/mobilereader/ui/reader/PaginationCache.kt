@@ -100,7 +100,6 @@ object PaginationCache {
                     hash.block(element.block)
                     hash.int(element.rows.size)
                     for (row in element.rows) {
-                        hash.boolean(row.isHeader)
                         hash.int(row.cells.size)
                         for (cell in row.cells) {
                             hash.annotated(cell.text)

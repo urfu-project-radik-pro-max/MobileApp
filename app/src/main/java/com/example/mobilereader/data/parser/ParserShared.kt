@@ -1,7 +1,6 @@
 package com.example.mobilereader.data.parser
 
 import com.example.mobilereader.data.model.Chapter
-import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.data.model.NoteDocument
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document

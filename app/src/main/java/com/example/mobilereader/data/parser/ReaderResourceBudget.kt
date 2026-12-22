@@ -20,45 +20,11 @@ internal data class ReaderResourceLimits(
     val maxCompressionRatio: Long = 2_000,
     val compressionRatioCheckFromBytes: Long = 8L * 1024 * 1024,
     val maxPackageXmlBytes: Long = 16L * 1024 * 1024,
-    val maxTextBytes: Long = 16L * 1024 * 1024,
     val maxChapterBytes: Long = 32L * 1024 * 1024,
     val maxStylesheetBytes: Long = 8L * 1024 * 1024,
     val maxCoverBytes: Long = 32L * 1024 * 1024,
     val maxImageBytes: Long = 64L * 1024 * 1024,
     val maxFontBytes: Long = 32L * 1024 * 1024,
-    val maxFb2Bytes: Long = 256L * 1024 * 1024,
-    val maxFb2SanitizedBytes: Long = 64L * 1024 * 1024,
-    val maxFb2BinaryBytes: Long = 64L * 1024 * 1024,
-    val maxFb2BinaryAggregateBytes: Long = 256L * 1024 * 1024,
-    val maxFb2BinaryCount: Int = 4_096,
-    val maxFb2StructuralDepth: Int = 256,
-    val maxFb2StylesheetCount: Int = 256,
-    val maxFb2StylesheetAggregateBytes: Long = 32L * 1024 * 1024,
-    val maxMobiRecords: Int = 20_000,
-    val maxMobiRecordBytes: Long = 64L * 1024 * 1024,
-    val maxMobiIndexRecordBytes: Long = 16L * 1024 * 1024,
-    val maxMobiReadAggregateBytes: Long = 768L * 1024 * 1024,
-    val maxMobiTextBytes: Long = 32L * 1024 * 1024,
-    val maxMobiHuffDictionaryBytes: Long = 32L * 1024 * 1024,
-    val maxMobiIndexEntries: Int = 100_000,
-    val maxMobiIndexValues: Int = 250_000,
-    val maxMobiTagxEntries: Int = 1_024,
-    val maxMobiCncxEntries: Int = 100_000,
-    val maxMobiCncxBytes: Long = 32L * 1024 * 1024,
-    val maxKf8Parts: Int = 20_000,
-    val maxKf8Fragments: Int = 250_000,
-    val maxKf8PartBytes: Long = 32L * 1024 * 1024,
-    val maxKf8AssembledBytes: Long = 64L * 1024 * 1024,
-    val maxKf8FlowAggregateBytes: Long = 64L * 1024 * 1024,
-    val maxKf8Markers: Int = 100_000,
-    val maxKf8MarkerExpansionBytes: Long = 8L * 1024 * 1024,
-    val maxKf8CssFlowBytes: Long = 8L * 1024 * 1024,
-    val maxKf8CssAggregateBytes: Long = 64L * 1024 * 1024,
-    val maxKf8CssExpandedBytes: Long = 128L * 1024 * 1024,
-    val maxKf8CssExpandedSheets: Int = 4_096,
-    val maxKf8CssExpansionOperations: Int = 16_384,
-    val maxKindleCssMediaDepth: Int = 256,
-    val maxKindleCssMediaOperations: Int = 16_384,
     val maxEpubCssExpandedSheets: Int = 4_096,
     val maxEpubCssExpansionOperations: Int = 16_384,
     val maxEpubCssExpandedBytes: Long = 128L * 1024 * 1024,
@@ -75,45 +41,11 @@ internal data class ReaderResourceLimits(
         require(maxCompressionRatio > 0)
         require(compressionRatioCheckFromBytes >= 0)
         require(maxPackageXmlBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxTextBytes in 1..Int.MAX_VALUE.toLong())
         require(maxChapterBytes in 1..Int.MAX_VALUE.toLong())
         require(maxStylesheetBytes in 1..Int.MAX_VALUE.toLong())
         require(maxCoverBytes in 1..Int.MAX_VALUE.toLong())
         require(maxImageBytes > 0)
         require(maxFontBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2Bytes > 0)
-        require(maxFb2SanitizedBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2BinaryBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxFb2BinaryAggregateBytes > 0)
-        require(maxFb2BinaryCount > 0)
-        require(maxFb2StructuralDepth > 0)
-        require(maxFb2StylesheetCount > 0)
-        require(maxFb2StylesheetAggregateBytes > 0)
-        require(maxMobiRecords > 0)
-        require(maxMobiRecordBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiIndexRecordBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiReadAggregateBytes > 0)
-        require(maxMobiTextBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiHuffDictionaryBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxMobiIndexEntries > 0)
-        require(maxMobiIndexValues > 0)
-        require(maxMobiTagxEntries > 0)
-        require(maxMobiCncxEntries > 0)
-        require(maxMobiCncxBytes > 0)
-        require(maxKf8Parts > 0)
-        require(maxKf8Fragments > 0)
-        require(maxKf8PartBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxKf8AssembledBytes > 0)
-        require(maxKf8FlowAggregateBytes > 0)
-        require(maxKf8Markers > 0)
-        require(maxKf8MarkerExpansionBytes > 0)
-        require(maxKf8CssFlowBytes in 1..Int.MAX_VALUE.toLong())
-        require(maxKf8CssAggregateBytes > 0)
-        require(maxKf8CssExpandedBytes > 0)
-        require(maxKf8CssExpandedSheets > 0)
-        require(maxKf8CssExpansionOperations > 0)
-        require(maxKindleCssMediaDepth > 0)
-        require(maxKindleCssMediaOperations > 0)
         require(maxEpubCssExpandedSheets > 0)
         require(maxEpubCssExpansionOperations > 0)
         require(maxEpubCssExpandedBytes > 0)
@@ -143,24 +75,6 @@ internal class ResourceLimitException(
     val kind: ResourceLimitKind,
     message: String,
 ) : IOException(message)
-
-
-private fun Throwable.resourceLimitFailure(): ResourceLimitException? {
-    var current: Throwable? = this
-    repeat(8) {
-        if (current is ResourceLimitException) return current
-        val next = current?.cause
-        if (next == null || next === current) return null
-        current = next
-    }
-    return null
-}
-
-internal fun Throwable.isResourceLimitFailure(): Boolean = resourceLimitFailure() != null
-
-internal fun Throwable.rethrowIfResourceLimit() {
-    resourceLimitFailure()?.let { throw it }
-}
 
 
 internal fun moveFileAtomically(source: File, target: File) {

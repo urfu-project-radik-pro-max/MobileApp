@@ -240,7 +240,7 @@ object EpubParser {
             publisher = metadataChildren.firstOrNull { it.localName() == "publisher" }?.text()
                 ?.trim()?.takeIf { it.isNotEmpty() },
             year = metadataChildren.firstOrNull { it.localName() == "date" }?.text()
-                ?.let { Regex("""\d{4}""").find(it)?.value },
+                ?.let { YEAR_REGEX.find(it)?.value },
             isbn = isbn,
             translators = translators,
 
@@ -261,13 +261,10 @@ object EpubParser {
     }
 
 
-    fun parseContent(file: File, imagesDir: File): BookContent =
-        parseContent(file, imagesDir, ReaderResourceLimits.DEFAULT)
-
     internal fun parseContent(
         file: File,
         imagesDir: File,
-        limits: ReaderResourceLimits,
+        limits: ReaderResourceLimits = ReaderResourceLimits.DEFAULT,
         checkActive: () -> Unit = {},
     ): BookContent = openPackage(file, limits, checkActive) { epubArchive, packageDocument, packageDirectory, budget ->
         extractContent(
@@ -751,19 +748,8 @@ object EpubParser {
         val recoveredBody = Element(Tag.valueOf("body"), "")
         var examinedNodes = 0
         var recoveredBlocks = 0
-        val excludedTags = setOf(
-            "head", "title", "meta", "metadata", "link", "script", "style", "template",
-            "noscript", "nav", "toc", "ncx", "header", "footer", "form", "button",
-            "input", "select", "textarea", "aside",
-        )
-        val readableTags = setOf(
-            "p", "pre", "li", "dt", "dd", "ul", "ol", "list", "h1", "h2", "h3",
-            "h4", "h5", "h6", "levelhd", "hd", "bridgehead", "doctitle", "covertitle",
-            "math", "img", "image", "svg", "a", "table", "line",
-        )
-
         fun excluded(element: Element): Boolean =
-            element.normalName() in excludedTags || element.hasAttr("hidden") ||
+            element.normalName() in RECOVER_EXCLUDED_TAGS || element.hasAttr("hidden") ||
                 resolver?.computed(element)?.hidden == true
 
         fun visit(element: Element, depth: Int) {
@@ -778,7 +764,7 @@ object EpubParser {
                 throw IllegalArgumentException("EPUB chapter recovery has too many document nodes")
             }
             if (excluded(element)) return
-            if (element.normalName() in readableTags) {
+            if (element.normalName() in RECOVER_READABLE_TAGS) {
                 val sourceElements = element.getAllElements().toList()
                 if (examinedNodes + sourceElements.size > 50_000) {
                     throw IllegalArgumentException("EPUB chapter recovery has too many document nodes")
@@ -885,7 +871,7 @@ object EpubParser {
 
         fun importPaths(text: String, baseDir: String): List<String> {
             return topLevelCssImports(text).mapNotNull { (href, media) ->
-                if (!screenMediaApplies(media)) return@mapNotNull null
+                if (!CssResolver.screenMediaApplies(media)) return@mapNotNull null
                 if (href.startsWith("data:", ignoreCase = true) ||
                     href.startsWith("http:", ignoreCase = true) ||
                     href.startsWith("https:", ignoreCase = true)
@@ -954,9 +940,9 @@ object EpubParser {
         val roots = mutableListOf<Source>()
         var inlineIndex = 0
         for (node in doc.select("link[href], style")) {
-            if (!screenMediaApplies(node.attr("media"))) continue
+            if (!CssResolver.screenMediaApplies(node.attr("media"))) continue
             if (node.normalName() == "link") {
-                val rel = node.attr("rel").split(Regex("""\s+"""))
+                val rel = node.attr("rel").split(WHITESPACE_REGEX)
                 val type = node.attr("type")
                 if (rel.none { it.equals("stylesheet", true) } &&
                     !type.contains("css", true)
@@ -990,10 +976,6 @@ object EpubParser {
         if (!cssBudget.acceptResolver(cacheKey, sheets)) return null
         return CssResolver(sheets).also { resolverCache[cacheKey] = it }
     }
-
-
-    private fun screenMediaApplies(media: String): Boolean =
-        CssResolver.screenMediaApplies(media)
 
 
     private fun topLevelCssImports(css: String): List<Pair<String, String>> {
@@ -1048,8 +1030,6 @@ object EpubParser {
         val doc = runCatching {
             Jsoup.parse(bytes.inputStream(), null, "", Parser.xmlParser())
         }.getOrNull() ?: return emptySet()
-
-        fun Element.localName() = tagName().substringAfter(':')
 
         val encryptedPaths = mutableSetOf<String>()
         for (data in doc.getAllElements()) {
@@ -1122,7 +1102,6 @@ object EpubParser {
                 "EPUB font $entryPath",
             ) ?: continue
 
-            if (bytes.size.toLong() > limits.maxFontBytes) continue
             if (!looksLikeFont(bytes)) continue
             imagesDir.mkdirs()
             val partial = File.createTempFile("${target.name}.", ".tmp", imagesDir)
@@ -1316,7 +1295,7 @@ object EpubParser {
                 }.getOrNull()?.takeIf { it.selectFirst("nav") != null }
                     ?: Jsoup.parse(bytes.inputStream(), null, "")
                 val toc = doc.getElementsByAttribute("epub:type").firstOrNull { element ->
-                    element.attr("epub:type").split(Regex("""\s+""")).any { it == "toc" }
+                    element.attr("epub:type").split(WHITESPACE_REGEX).any { it == "toc" }
                 }
                     ?: doc.selectFirst("nav")
                 toc?.select("a[href]")?.forEach { a ->
@@ -1405,7 +1384,7 @@ object EpubParser {
 
 
     private fun ManifestItem.hasProperty(value: String): Boolean =
-        properties.split(Regex("""\s+""")).any { it == value }
+        properties.split(WHITESPACE_REGEX).any { it == value }
 
 
     private fun Element.localName(): String = normalName().substringAfterLast(':')
@@ -1535,6 +1514,18 @@ object EpubParser {
         URLDecoder.decode(path.replace("+", "%2B"), "UTF-8")
     }.getOrNull()
 
+    private val YEAR_REGEX = Regex("""\d{4}""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val RECOVER_EXCLUDED_TAGS = setOf(
+        "head", "title", "meta", "metadata", "link", "script", "style", "template",
+        "noscript", "nav", "toc", "ncx", "header", "footer", "form", "button",
+        "input", "select", "textarea", "aside",
+    )
+    private val RECOVER_READABLE_TAGS = setOf(
+        "p", "pre", "li", "dt", "dd", "ul", "ol", "list", "h1", "h2", "h3",
+        "h4", "h5", "h6", "levelhd", "hd", "bridgehead", "doctitle", "covertitle",
+        "math", "img", "image", "svg", "a", "table", "line",
+    )
     private val CSS_IMPORT_REGEX = Regex(
         """@import\s+(?:url\(\s*['\"]?([^'\")\s]+)['\"]?\s*\)|['\"]([^'\"]+)['\"])\s*([^;]*);""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),

@@ -236,7 +236,7 @@ class BookRepositoryLibraryTest {
 
         assertEquals(id, duplicate.id)
         assertEquals(progress, duplicate.progress)
-        assertEquals(listOf(bookmark.copy(bookId = id)), duplicate.bookmarks)
+        assertEquals(listOf(bookmark), duplicate.bookmarks)
         assertEquals(settings, duplicate.readerSettings)
         assertStoredImports(duplicate)
     }

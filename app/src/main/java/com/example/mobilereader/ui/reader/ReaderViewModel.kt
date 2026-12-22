@@ -413,7 +413,6 @@ class ReaderViewModel internal constructor(
                                 block = cell.block,
                             )
                         },
-                        isHeader = row.isHeader,
                     )
                 },
             )

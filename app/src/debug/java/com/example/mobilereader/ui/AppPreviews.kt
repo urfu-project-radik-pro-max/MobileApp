@@ -27,7 +27,6 @@ import com.example.mobilereader.data.model.ContentElement
 import com.example.mobilereader.data.model.Quote
 import com.example.mobilereader.data.model.ReadingProgress
 import com.example.mobilereader.data.model.ReadingStatus
-import com.example.mobilereader.data.translation.ContextualTranslationProblem
 import com.example.mobilereader.data.translation.ContextualTranslationResponse
 import com.example.mobilereader.data.translation.ContextualTranslationResult
 import com.example.mobilereader.ui.library.LibraryScreen
@@ -95,7 +94,6 @@ private val previewReaderBook = Book(
             startChar = 0,
             endItem = 3,
             endChar = 113,
-            note = "Gothic atmosphere",
         ),
     ),
     startedAtMillis = 1_700_000_000_000L,

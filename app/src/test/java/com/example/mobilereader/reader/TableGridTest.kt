@@ -23,7 +23,7 @@ class TableGridTest {
     private fun cell(colSpan: Int = 1, rowSpan: Int = 1) =
         TableCell(AnnotatedString("x"), colSpan = colSpan, rowSpan = rowSpan)
 
-    private fun row(vararg cells: TableCell) = TableRow(cells.toList(), isHeader = false)
+    private fun row(vararg cells: TableCell) = TableRow(cells.toList())
 
     @Test
     fun `plain grid occupancy`() {
@@ -222,9 +222,9 @@ class TableGridTest {
 
         val table = ContentElement.Table(
             rows = listOf(
-                TableRow(listOf(TableCell(AnnotatedString("H"), header = true)), isHeader = true),
-                TableRow(listOf(TableCell(AnnotatedString("R1"), rowSpan = 3)), isHeader = false),
-                TableRow(listOf(TableCell(AnnotatedString("R2"))), isHeader = false),
+                TableRow(listOf(TableCell(AnnotatedString("H"), header = true))),
+                TableRow(listOf(TableCell(AnnotatedString("R1"), rowSpan = 3))),
+                TableRow(listOf(TableCell(AnnotatedString("R2")))),
             ),
         )
         val layout = TableLayout(

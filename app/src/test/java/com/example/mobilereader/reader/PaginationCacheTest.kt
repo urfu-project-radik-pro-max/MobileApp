@@ -53,7 +53,7 @@ class PaginationCacheTest {
     @Test
     fun `table rows survive a cache round trip`() {
         val table = ContentElement.Table(
-            rows = listOf(TableRow(cells = listOf(TableCell(AnnotatedString("Readable cell"))), isHeader = false)),
+            rows = listOf(TableRow(cells = listOf(TableCell(AnnotatedString("Readable cell"))))),
         )
         val layout = TableLayout(
             grid = TableGrid.build(table.rows),
@@ -159,7 +159,7 @@ class PaginationCacheTest {
 
     @Test
     fun `table with empty rows hits pagination cache`() {
-        val table = ContentElement.Table(rows = listOf(TableRow(cells = emptyList(), isHeader = false)))
+        val table = ContentElement.Table(rows = listOf(TableRow(cells = emptyList())))
         val layout = TableLayout(
             grid = TableGrid.build(table.rows),
             colWidthsPx = intArrayOf(120),
@@ -208,8 +208,8 @@ class PaginationCacheTest {
 
         val table = ContentElement.Table(
             rows = listOf(
-                TableRow(listOf(TableCell(AnnotatedString("h"))), isHeader = true),
-                TableRow(listOf(TableCell(AnnotatedString("r1"))), isHeader = false),
+                TableRow(listOf(TableCell(AnnotatedString("h")))),
+                TableRow(listOf(TableCell(AnnotatedString("r1")))),
             ),
         )
         val layout = TableLayout(

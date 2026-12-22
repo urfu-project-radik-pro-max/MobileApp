@@ -95,9 +95,7 @@ class BookContent(
 
 
     val pageProgression: PageProgression = PageProgression.DEFAULT,
-) {
-    val totalElements: Int = chapters.sumOf { it.elements.size }
-}
+)
 
 
 data class NoteDocument(
@@ -234,7 +232,7 @@ sealed interface ContentElement {
 }
 
 
-const val BOOKMARK_PREVIEW_CHARS = 90
+private const val BOOKMARK_PREVIEW_CHARS = 90
 
 
 fun ContentElement.previewText(): String? = when (this) {
@@ -246,8 +244,6 @@ fun ContentElement.previewText(): String? = when (this) {
 
 class TableRow(
     val cells: List<TableCell>,
-
-    val isHeader: Boolean,
 )
 
 class TableCell(
@@ -262,7 +258,7 @@ class TableCell(
     val block: BlockStyle? = null,
 )
 
-enum class ParagraphStyle { NORMAL, QUOTE, POEM }
+enum class ParagraphStyle { NORMAL, QUOTE }
 
 
 enum class BlockAlign { START, CENTER, END, JUSTIFY, LEFT, RIGHT }
