@@ -35,7 +35,7 @@ SYSTEM_PROMPT = f"""Ты — литературный редактор и пер
 Отвечай только на русском языке."""
 
 
-def build_user_prompt(selected_text: str, context: str, book_title: str) -> str:
+def build_user_prompt(selected_text: str, context: str, book_title: str, target_language: str = "ru") -> str:
     """Собирает пользовательский запрос из выделения, контекста и книги."""
     parts = []
 
@@ -44,6 +44,7 @@ def build_user_prompt(selected_text: str, context: str, book_title: str) -> str:
 
     parts.append(f"Контекст абзаца: \"{context}\"")
     parts.append(f"Выделенная фраза для разбора: \"{selected_text}\"")
+    parts.append(f"Отвечай на языке: {target_language}")
     parts.append(
         "Разбери выделенную фразу. Верни JSON с полями meaning, translation, nuance, tone "
         "по правилам системного промпта."

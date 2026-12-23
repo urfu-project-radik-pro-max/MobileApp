@@ -3,7 +3,7 @@ import logging
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
@@ -49,17 +49,16 @@ class AnalyzeResponse(BaseModel):
 
 # ===== NEW: РєРѕРЅС‚СЂР°РєС‚ РґР»СЏ РЅРѕРІРѕРіРѕ РєР»РёРµРЅС‚Р° (РІРµСЂСЃРёСЏ С‚РёРјР»РёРґР°) =====
 class ContextualTranslationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     selectedText: str = Field(..., min_length=1, max_length=4000)
     surroundingParagraph: str = Field(default="", max_length=12000)
     context: str = Field(default="", max_length=12000)
     sourceLanguage: str | None = None
     targetLanguage: str = "ru"
-    instruction: str = Field(default="", max_length=2000)
 
 class ContextualTranslationResponse(BaseModel):
     translation: str
     explanation: str
-    nuance: str | None = None
 # ===== END NEW =====
 
 @app.get("/api/health")
@@ -112,6 +111,7 @@ async def contextual_translation(req: ContextualTranslationRequest, request: Req
             req.surroundingParagraph or req.context,
             "",
             req.sourceLanguage or "",
+            req.targetLanguage,
         )
 
         # Increment quota AFTER successful LLM call
@@ -123,13 +123,9 @@ async def contextual_translation(req: ContextualTranslationRequest, request: Req
         remaining = current_user.daily_quota - quota_log.count
         if not result.translation or result.translation == "РћС€РёР±РєР° С„РѕСЂРјР°С‚Р°":
             raise HTTPException(status_code=502, detail="РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РјРѕРґРµР»Рё")
-        nuance = result.nuance
-        if result.tone:
-            nuance = f"{nuance} РћРєСЂР°СЃ: {result.tone}".strip()
         response = ContextualTranslationResponse(
             translation=result.translation,
             explanation=result.meaning,
-            nuance=nuance or None,
         )
         response.headers["X-Quota-Left"] = str(remaining)
         return response

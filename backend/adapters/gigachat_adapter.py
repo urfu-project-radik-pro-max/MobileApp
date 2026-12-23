@@ -33,13 +33,13 @@ class GigaChatAdapter(LLMAdapter):
         )
         self.model = model
 
-    def analyze(self, selected_text: str, context: str, book_title: str, language: str) -> AnalysisResult:
+    def analyze(self, selected_text: str, context: str, book_title: str, language: str, target_language: str = "ru") -> AnalysisResult:
         request = ChatCompletionRequest(
             model=self.model,
             max_tokens=800,
             messages=[
                 ChatMessage(role="system", content=SYSTEM_PROMPT),
-                ChatMessage(role="user", content=build_user_prompt(selected_text, context, book_title))
+                ChatMessage(role="user", content=build_user_prompt(selected_text, context, book_title, target_language))
             ]
         )
         response = self.client.chat.create(request)

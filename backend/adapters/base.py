@@ -12,5 +12,5 @@ class AnalysisResult:
 class LLMAdapter:
     name: str = "base"
 
-    def analyze(self, selected_text: str, context: str, book_title: str, language: str) -> AnalysisResult:
+    def analyze(self, selected_text: str, context: str, book_title: str, language: str, target_language: str = "ru") -> AnalysisResult:
         raise NotImplementedError

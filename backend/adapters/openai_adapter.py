@@ -27,7 +27,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
         self.timeout = timeout
         self.verify = get_verify_setting()
 
-    def analyze(self, selected_text: str, context: str, book_title: str, language: str) -> AnalysisResult:
+    def analyze(self, selected_text: str, context: str, book_title: str, language: str, target_language: str = "ru") -> AnalysisResult:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
@@ -36,7 +36,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
             "model": self.model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_user_prompt(selected_text, context, book_title)}
+                {"role": "user", "content": build_user_prompt(selected_text, context, book_title, target_language)}
             ],
             "max_tokens": 800
         }
