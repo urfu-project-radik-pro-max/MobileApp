@@ -1,11 +1,11 @@
 ﻿"""
 Роутер авторизации: register, login, refresh, logout, me
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from database import get_db
-from models_db import User, AuthSession
+from models_db import User, AuthSession, QuotaLog
 from schemas_auth import (
     RegisterIn, LoginIn, TokenOut, UserOut, MeOut
 )
@@ -181,13 +181,19 @@ def logout(
 
 
 @router.get("/me", response_model=MeOut)
-def me(current_user: User = Depends(get_current_user)):
-    """Информация о текущем пользователе"""
+def me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Информация о пользователе + реальные счётчики квот за сегодня"""
+    today = date.today()
+    log = db.query(QuotaLog).filter(
+        QuotaLog.user_id == current_user.id,
+        QuotaLog.day == today,
+    ).first()
+    used = log.count if log else 0
     return MeOut(
         id=current_user.id,
         email=current_user.email,
         provider=current_user.provider,
         daily_quota=current_user.daily_quota,
-        quota_used=0,  # TODO: задача №5 — квоты
-        quota_left=current_user.daily_quota,
+        quota_used=used,
+        quota_left=max(current_user.daily_quota - used, 0),
     )

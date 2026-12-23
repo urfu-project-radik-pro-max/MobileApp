@@ -73,6 +73,7 @@ async def analyze(req: AnalyzeRequest, request: Request):
     try:
         result = adapter.analyze(req.selected_text, req.context, req.book_title, req.language)
 
+
         if not result.translation or result.translation == "РћС€РёР±РєР° С„РѕСЂРјР°С‚Р°":
             logger.warning("РњРѕРґРµР»СЊ РІРµСЂРЅСѓР»Р° РЅРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ JSON")
             raise HTTPException(status_code=502, detail="РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РјРѕРґРµР»Рё: РѕР¶РёРґР°Р»СЃСЏ РІР°Р»РёРґРЅС‹Р№ JSON")
@@ -104,12 +105,6 @@ async def contextual_translation(req: ContextualTranslationRequest, request: Req
         used = quota_log.count if quota_log else 0
         if used >= current_user.daily_quota:
             raise HTTPException(status_code=429, detail="Daily quota exceeded", headers={"Retry-After": "86400"})
-        if not quota_log:
-            quota_log = QuotaLog(user_id=current_user.id, day=today, count=0)
-            db.add(quota_log)
-        quota_log.count += 1
-        db.commit()
-        remaining = current_user.daily_quota - quota_log.count
 
         adapter = get_adapter()
         result = adapter.analyze(
@@ -118,6 +113,14 @@ async def contextual_translation(req: ContextualTranslationRequest, request: Req
             "",
             req.sourceLanguage or "",
         )
+
+        # Increment quota AFTER successful LLM call
+        if not quota_log:
+            quota_log = QuotaLog(user_id=current_user.id, day=today, count=0)
+            db.add(quota_log)
+        quota_log.count += 1
+        db.commit()
+        remaining = current_user.daily_quota - quota_log.count
         if not result.translation or result.translation == "РћС€РёР±РєР° С„РѕСЂРјР°С‚Р°":
             raise HTTPException(status_code=502, detail="РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РјРѕРґРµР»Рё")
         nuance = result.nuance
