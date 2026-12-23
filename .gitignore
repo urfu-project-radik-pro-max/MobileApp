@@ -1,4 +1,4 @@
-# Android
+﻿# Android
 *.iml
 .gradle/
 .idea/
@@ -8,7 +8,7 @@ local.properties
 /app/build/
 *.apk
 
-# Backend - секреты и окружение
+# Backend - СЃРµРєСЂРµС‚С‹ Рё РѕРєСЂСѓР¶РµРЅРёРµ
 backend/.env
 backend/venv/
 backend/__pycache__/
@@ -16,10 +16,16 @@ backend/**/__pycache__/
 *.pyc
 .pytest_cache/
 
-# Backend - сгенерированный bundle (собирается автоматически)
+# Backend - СЃРіРµРЅРµСЂРёСЂРѕРІР°РЅРЅС‹Р№ bundle (СЃРѕР±РёСЂР°РµС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё)
 backend/certs/ca_bundle.pem
 
-# Отчёты (генерируются скриптом)
-backend/report.md*.db
+# РћС‚С‡С‘С‚С‹ (РіРµРЅРµСЂРёСЂСѓСЋС‚СЃСЏ СЃРєСЂРёРїС‚РѕРј)
+backend/report.md
+*.db
 .clinerules
 TASK_CLINE.md
+*.db
+
+backend/app.db
+*.db
+
