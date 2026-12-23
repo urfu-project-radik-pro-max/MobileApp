@@ -1,3 +1,4 @@
+import pytest
 import os, sys, pytest
 from dotenv import load_dotenv
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -8,6 +9,7 @@ from adapters.gigachat_adapter import GigaChatAdapter
 
 KEY = os.getenv("LLM_API_KEY", "")
 
+@pytest.mark.external
 def test_gigachat_adapter_init():
     adapter = GigaChatAdapter(credentials=KEY, model="GigaChat-2")
     assert adapter.name == "gigachat"
@@ -15,6 +17,7 @@ def test_gigachat_adapter_init():
 @pytest.mark.parametrize("lang,text,context", [
     ("en", "Hello", "Hello world"), ("ru", "Привет", "Привет мир"), ("de", "Hallo", "Hallo Welt")
 ])
+@pytest.mark.external
 def test_gigachat_analyze_languages(lang, text, context):
     adapter = GigaChatAdapter(credentials=KEY, model="GigaChat-2")
     result = adapter.analyze(text, context, "Test", lang)
