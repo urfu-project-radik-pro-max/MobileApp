@@ -22,3 +22,4 @@ backend/certs/ca_bundle.pem
 # Отчёты (генерируются скриптом)
 backend/report.md*.db
 .clinerules
+TASK_CLINE.md
