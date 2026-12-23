@@ -1,7 +1,7 @@
 ﻿import os
 import logging
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, Depends
+from fastapi import FastAPI, HTTPException, Request, Depends, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, ConfigDict
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -94,7 +94,7 @@ async def analyze(req: AnalyzeRequest, request: Request):
 # ===== NEW: СЌРЅРґРїРѕРёРЅС‚ РґР»СЏ РЅРѕРІРѕРіРѕ РєР»РёРµРЅС‚Р° =====
 @app.post("/api/contextual-translation", response_model=ContextualTranslationResponse)
 @limiter.limit("10/minute")
-async def contextual_translation(req: ContextualTranslationRequest, request: Request, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def contextual_translation(req: ContextualTranslationRequest, request: Request, response: Response, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     logger.info(f"РљРѕРЅС‚РµРєСЃС‚РЅС‹Р№ РїРµСЂРµРІРѕРґ: СЏР·С‹Рє={req.sourceLanguage}, РґР»РёРЅР°={len(req.selectedText)}")
     try:
         # Quota check
@@ -123,12 +123,11 @@ async def contextual_translation(req: ContextualTranslationRequest, request: Req
         remaining = current_user.daily_quota - quota_log.count
         if not result.translation or result.translation == "РћС€РёР±РєР° С„РѕСЂРјР°С‚Р°":
             raise HTTPException(status_code=502, detail="РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РјРѕРґРµР»Рё")
-        response = ContextualTranslationResponse(
+        response.headers["X-Quota-Left"] = str(remaining)
+        return ContextualTranslationResponse(
             translation=result.translation,
             explanation=result.meaning,
         )
-        response.headers["X-Quota-Left"] = str(remaining)
-        return response
     except HTTPException:
         raise
     except TimeoutError as e:
